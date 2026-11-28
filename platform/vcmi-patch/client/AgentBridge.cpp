@@ -1875,6 +1875,68 @@ void doCastleGate(std::istringstream & in)
 		+ dest->getNameTranslated());
 }
 
+void doLearnSkill(std::istringstream & in)
+{
+	// Magic University (Obj::UNIVERSITY = 104, CGUniversity : public CGMarket): pay gold to teach a
+	// hero one secondary magic skill.  The player's own path is
+	//   CUniversityWindow::makeDeal -> cb->trade(objID, RESOURCE_SKILL, GOLD, skill, 1, hero)
+	// (client/windows/GUIClasses.cpp:1194).  Two things differ from a marketplace trade and both
+	// matter: the market is the university OBJECT (not a town), and the trade carries the hero,
+	// because the skill is learned by that hero.
+	//   learn_skill <heroIdx> <secondarySkillID>
+	int heroIdx = -1, skillId = -1;
+	in >> heroIdx >> skillId;
+	auto cb = localCallback();
+	if (!cb)
+	{
+		appendResult("ERR no_game");
+		return;
+	}
+	auto heroes = cb->getHeroesInfo();
+	if (heroIdx < 0 || heroIdx >= static_cast<int>(heroes.size()))
+	{
+		appendResult("ERR bad_hero_index");
+		return;
+	}
+	if (skillId < 0)
+	{
+		appendResult("ERR bad_skill_id");
+		return;
+	}
+	// Find a university the player can actually use.
+	const CGObjectInstance * university = nullptr;
+	for (const CGObjectInstance * obj : cb->getAllVisitableObjs())
+	{
+		if (obj && obj->ID == Obj::UNIVERSITY)
+		{
+			university = obj;
+			break;
+		}
+	}
+	if (!university)
+	{
+		appendResult("ERR no_university_visible (walk a hero next to one first)");
+		return;
+	}
+	const IMarket * market = cb->getMarket(university->id);
+	if (!market)
+	{
+		appendResult("ERR no_market_at_university");
+		return;
+	}
+	if (!market->allowsTrade(EMarketMode::RESOURCE_SKILL))
+	{
+		appendResult("ERR university_mode_unsupported");
+		return;
+	}
+	const CGHeroInstance * hero = heroes[heroIdx];
+	cb->trade(university->id, EMarketMode::RESOURCE_SKILL, GameResID(GameResID::GOLD),
+	          SecondarySkill(skillId), 1, hero);
+	appendResult("OK learn_skill hero=" + std::to_string(heroIdx)
+		+ " skill=" + std::to_string(skillId)
+		+ " cost=gold town=" + university->getObjectName());
+}
+
 void doBuild(std::istringstream & in)
 {
 	int townIdx = -1, building = -1;
@@ -3663,6 +3725,7 @@ void executeCommandLine(const std::string & line)
 	else if (op == "build") doBuild(in);
 	else if (op == "buy") doBuyArtifact(in);
 	else if (op == "castle_gate") doCastleGate(in);
+	else if (op == "learn_skill") doLearnSkill(in);
 	else if (op == "recruit") doRecruit(in);
 	else if (op == "swap_stacks") doSwapStacks(in);
 	else if (op == "split") doSplit(in);

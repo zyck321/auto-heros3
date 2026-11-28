@@ -17,6 +17,8 @@ ACTION_SPECS = {
     'buy': ('buy', ('hero', 'aid')),
     # 地狱城特色建筑：城堡大门（玩家从城里点它传送到另一座自己的城）
     'castle_gate': ('castle_gate', ('town', 'dest')),
+    # 魔法学院（元素城的特色）：花金学一个副技能
+    'learn_skill': ('learn_skill', ('hero', 'skill')),
     'recruit': ('recruit', ('town', 'level', 'amount')),
     'recruit_hero': ('recruit_hero', ('town', 'index')),
     # T40/C11: open the real hero screen (CPlayerInterface::openHeroWindow -> CHeroWindow).  The

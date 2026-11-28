@@ -161,11 +161,32 @@ def test_market_semantics_documented() -> None:
           'EMarketMode::RESOURCE_RESOURCE' in bridge and 'unsupported_market_mode' in bridge)
 
 
+def test_learn_skill_is_the_university_route() -> None:
+    """Magic University must trade on the university OBJECT with the hero attached.
+
+    A marketplace trade is (townID, mode, sell, buy, amount, nullptr); the university is
+    (objID, RESOURCE_SKILL, GOLD, skill, 1, hero) -- the last argument matters because the skill is
+    learned by that specific hero (client/windows/GUIClasses.cpp:1194, CUniversityWindow::makeDeal).
+    """
+    bridge = _bridge_source()
+    check('learn_skill: registered in the action table',
+          'learn_skill' in __import__('auto_heros3.domain.action_specs', fromlist=['ACTION_SPECS'])
+          .ACTION_SPECS)
+    check('learn_skill: uses RESOURCE_SKILL mode', 'EMarketMode::RESOURCE_SKILL' in bridge)
+    check('learn_skill: trades on the university object',
+          'cb->getMarket(university->id)' in bridge)
+    check('learn_skill: passes the hero to trade', 'SecondarySkill(skillId), 1, hero' in bridge)
+    for reason in ('ERR no_university_visible', 'ERR no_market_at_university',
+                   'ERR university_mode_unsupported', 'ERR bad_skill_id'):
+        check(f'learn_skill: refuses with {reason}', reason in bridge)
+
+
 def main() -> int:
     sys.path.insert(0, str(ROOT / 'src'))
     test_bridge_ops_are_registered()
     test_new_actions_have_specs()
     test_castle_gate_is_the_player_route()
+    test_learn_skill_is_the_university_route()
     test_bridge_line_for_new_actions()
     test_handover_wiring()
     test_guarded_wiring()
