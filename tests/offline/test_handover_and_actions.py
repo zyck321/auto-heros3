@@ -228,6 +228,23 @@ def test_build_checks_building_mode() -> None:
           'canBuildStructure(' in bridge)
 
 
+def test_recruit_reports_its_destination() -> None:
+    """Recruit goes to the town's UPPER army and must say which one it used.
+
+    CGTownInstance::getUpperArmy() is the garrisoned hero when one exists, otherwise the town
+    garrison itself.  A *visiting* hero is not the upper army -- live evidence on the test map:
+      no hero in town            -> dest=town   (城守军)
+      garrisoned hero present    -> dest=hero   (给驻守英雄 小恶魔 3->5)
+      only a visiting hero       -> dest=town   (欧灵那次)
+    Reporting `dest` keeps the caller from having to guess where the creatures went.
+    """
+    bridge = _bridge_source()
+    check('recruit: uses getUpperArmy', 'getUpperArmy()' in bridge)
+    check('recruit: reports dest', '" dest=" + dest' in bridge or 'dest=" + dest' in bridge)
+    check('recruit: dest values are hero/town',
+          '"town"' in bridge and '"hero"' in bridge)
+
+
 def main() -> int:
     sys.path.insert(0, str(ROOT / 'src'))
     test_bridge_ops_are_registered()
@@ -236,6 +253,7 @@ def main() -> int:
     test_learn_skill_is_the_university_route()
     test_garrison_hero()
     test_build_checks_building_mode()
+    test_recruit_reports_its_destination()
     test_bridge_line_for_new_actions()
     test_handover_wiring()
     test_guarded_wiring()
