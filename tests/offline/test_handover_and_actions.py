@@ -212,6 +212,22 @@ def test_garrison_hero() -> None:
           'visiting_to_garrison' in bridge and 'garrison_to_visiting' in bridge)
 
 
+def test_build_checks_building_mode() -> None:
+    """`build` must refuse BUILD_AUTO / BUILD_SPECIAL itself instead of reporting a false OK.
+
+    canBuildStructure returned ALLOWED for 精灵之城's id=19 (mode=1 BUILD_AUTO) and the bridge said
+    "OK build 19" while the town stayed unchanged and no gold was spent -- the server had answered
+    "This building can not be constructed normally!" (CBuilding.h:57-59 defines the modes).  A
+    pre-check on the mode turns that into a readable refusal, and this test keeps it from being
+    dropped again.
+    """
+    bridge = _bridge_source()
+    check('build: consults CBuilding::BUILD_NORMAL', 'CBuilding::BUILD_NORMAL' in bridge)
+    check('build: refuses BUILD_AUTO readably', 'ERR not_normally_buildable' in bridge)
+    check('build: still uses canBuildStructure',
+          'canBuildStructure(' in bridge)
+
+
 def main() -> int:
     sys.path.insert(0, str(ROOT / 'src'))
     test_bridge_ops_are_registered()
@@ -219,6 +235,7 @@ def main() -> int:
     test_castle_gate_is_the_player_route()
     test_learn_skill_is_the_university_route()
     test_garrison_hero()
+    test_build_checks_building_mode()
     test_bridge_line_for_new_actions()
     test_handover_wiring()
     test_guarded_wiring()

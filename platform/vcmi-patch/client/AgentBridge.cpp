@@ -2029,7 +2029,35 @@ void doBuild(std::istringstream & in)
 		appendResult("ERR bad_town_index");
 		return;
 	}
-	const auto state = cb->canBuildStructure(towns[townIdx], BuildingID(building));
+	const auto tid = BuildingID(building);
+	const CBuilding * target = nullptr;
+	try
+	{
+		const auto & all = towns[townIdx]->getTown()->buildings;
+		const auto it = all.find(tid);
+		if (it != all.end())
+			target = it->second.get();
+	}
+	catch (...)
+	{
+		target = nullptr;
+	}
+	// canBuildStructure says ALLOWED for buildings that are *granted automatically* once their
+	// requirements exist (CBuilding::BUILD_AUTO) and refuses only some cases.  CGameHandler then
+	// rejects such a request with "This building can not be constructed normally!" -- observed
+	// live: `OK build 19` came back while the town was unchanged and no gold was spent.  Checking
+	// the mode here turns a false OK into a readable refusal.
+	if (target && target->mode != CBuilding::BUILD_NORMAL)
+	{
+		appendResult(std::string("ERR not_normally_buildable mode=")
+			+ std::to_string(static_cast<int>(target->mode))
+			+ (target->mode == CBuilding::BUILD_AUTO
+				? " (BUILD_AUTO: appears by itself once its requirements are built)"
+				: " (BUILD_SPECIAL: cannot be built normally)")
+			+ " name=" + target->getNameTranslated());
+		return;
+	}
+	const auto state = cb->canBuildStructure(towns[townIdx], tid);
 	if (state != EBuildingState::ALLOWED)
 	{
 		appendResult(std::string("ERR cannot_build state=")
@@ -2039,7 +2067,7 @@ void doBuild(std::istringstream & in)
 	}
 	// build from the open town screen, like a player clicking the building in the town hall
 	const bool ui = openTownScreen(towns[townIdx], true);
-	cb->buildBuilding(towns[townIdx], BuildingID(building));
+	cb->buildBuilding(towns[townIdx], tid);
 	appendResult("OK build " + std::to_string(building) + (ui ? " ui=1" : " ui=0"));
 }
 
