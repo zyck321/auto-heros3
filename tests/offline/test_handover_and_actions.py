@@ -348,6 +348,31 @@ def test_move_artifact() -> None:
     check('move_artifact: reports an empty source slot', 'ERR empty_source' in bridge)
 
 
+def test_battle_result_comes_from_the_engine() -> None:
+    """The battle outcome must be the engine's BattleResult, not an inference.
+
+    Two hooks are needed:
+      * CPlayerInterface::battleStart gives us the side we fight on (quick combat never creates a
+        battle interface, so battleEnd cannot ask one);
+      * CPlayerInterface::battleEnd gives the BattleResult itself (winner / per-side casualties /
+        exp).
+    Guessing from troop totals was wrong once already, and BattleResult::attacker is *not* the
+    field to use -- it is only meaningful for a draw.  Live check after the fix:
+      BATTLE_END battle=0 outcome=lost we=attacker our_losses=弓箭手x10
+                 their_losses=小恶魔x8,地狱猎犬x1 exp=500
+    """
+    bridge = _bridge_source()
+    apply_src = (ROOT / 'platform' / 'vcmi-patch' / 'apply.py').read_text(encoding='utf-8')
+    check('battle: battleEnd hook patched in', 'battle result hook' in apply_src)
+    check('battle: battleStart hook records our side', 'battle side hook' in apply_src)
+    check('battle: bridge publishes BATTLE_END', 'BATTLE_END' in bridge)
+    check('battle: side comes from battleGetMySide', 'battleGetMySide()' in bridge)
+    check('battle: quick-combat fallback keeps the recorded side',
+          'currentBattleOurSide' in bridge)
+    check('battle: state exposes last_battle', '"last_battle":' in bridge.replace('\\"', '"')
+          or 'last_battle' in bridge)
+
+
 def main() -> int:
     sys.path.insert(0, str(ROOT / 'src'))
     test_bridge_ops_are_registered()
@@ -362,6 +387,7 @@ def main() -> int:
     test_recruit_hero_preflight_distinguishes_garrisoned_from_visiting()
     test_dismiss_hero()
     test_move_artifact()
+    test_battle_result_comes_from_the_engine()
     test_bridge_line_for_new_actions()
     test_handover_wiring()
     test_guarded_wiring()

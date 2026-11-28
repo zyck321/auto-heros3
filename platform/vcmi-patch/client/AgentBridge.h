@@ -73,6 +73,16 @@ public:
 	                                 int64_t askID, bool selection, bool cancel);
 	static bool handleGarrisonDialog(int64_t queryID);
 	static bool handleInfoDialog(const std::string & text);
+
+	/// Called from CPlayerInterface::battleEnd with the engine's own BattleResult (winner,
+	/// per-side casualties, experience).  Publishes it as a BATTLE_END line and keeps it in
+	/// state.json as "last_battle", so a caller reads the real outcome instead of inferring it
+	/// from troop counts.
+	static void handleBattleResult(int64_t battleID, const void * battleResult);
+
+	/// Called from CPlayerInterface::battleStart, which already knows which side we fight on
+	/// (quick combat never creates a battle interface, so battleEnd cannot ask for it there).
+	static void noteBattleSide(int64_t battleID, int side);
 	static bool handleTeleportDialog(const std::vector<std::string> & exits, bool impassable, int64_t askID);
 
 	/// Client-side informational windows (no server query behind them, so nothing to answer):

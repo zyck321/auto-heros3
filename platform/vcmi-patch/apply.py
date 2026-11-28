@@ -186,6 +186,23 @@ def patch_query_interception() -> None:
                '\tif (AgentBridge::handleGarrisonDialog(queryID.getNum()))\n\t\treturn;\n',
                'recruitment dialog')
 
+    # Battle outcome: CPlayerInterface::battleEnd receives the engine's own BattleResult
+    # (winner / casualties / exp).  The bridge publishes it as BATTLE_END + state.last_battle.
+    # Inferring the outcome from troop counts is a guess; this is the fact.
+    patch_text(cpp,
+               'void CPlayerInterface::battleEnd(const BattleID & battleID, const BattleResult *br, QueryID queryID)\n{\n\tEVENT_HANDLER_CALLED_BY_CLIENT;\n',
+               'void CPlayerInterface::battleEnd(const BattleID & battleID, const BattleResult *br, QueryID queryID)\n{\n\tEVENT_HANDLER_CALLED_BY_CLIENT;\n'
+               '\tAgentBridge::handleBattleResult(battleID.getNum(), br);\n',
+               'battle result hook')
+
+    # Which side we fight on: battleStart receives it from the engine.  Quick combat never creates
+    # a battle interface, so battleEnd has no other way to tell our side from the result packet.
+    patch_text(cpp,
+               'void CPlayerInterface::battleStart(const BattleID & battleID, const CCreatureSet *army1, const CCreatureSet *army2, int3 tile, const CGHeroInstance *hero1, const CGHeroInstance *hero2, BattleSide side, bool replayAllowed)\n{\n\tEVENT_HANDLER_CALLED_BY_CLIENT;\n',
+               'void CPlayerInterface::battleStart(const BattleID & battleID, const CCreatureSet *army1, const CCreatureSet *army2, int3 tile, const CGHeroInstance *hero1, const CGHeroInstance *hero2, BattleSide side, bool replayAllowed)\n{\n\tEVENT_HANDLER_CALLED_BY_CLIENT;\n'
+               '\tAgentBridge::noteBattleSide(battleID.getNum(), static_cast<int>(side));\n',
+               'battle side hook')
+
 
 
 def patch_battle_debug() -> None:

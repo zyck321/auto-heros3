@@ -50,6 +50,10 @@
 #include "../lib/GameLibrary.h"
 #include "../lib/battle/CPlayerBattleCallback.h"
 #include "../lib/battle/IBattleState.h"
+// The engine's own battle result (winner / casualties / exp), handed to us by
+// CPlayerInterface::battleEnd.
+#include "../lib/networkPacks/PacksForClientBattle.h"
+#include "../lib/battle/BattleSide.h"
 #include "../lib/battle/BattleAction.h"
 #include "../lib/battle/BattleHex.h"
 #include "../lib/gameState/UpgradeInfo.h"
@@ -75,6 +79,7 @@
 #include "../lib/constants/EntityIdentifiers.h"
 #include "../lib/constants/Enumerations.h"
 #include "../lib/StartInfo.h"
+#include "../lib/mapping/CMapHeader.h"
 #include "../lib/filesystem/ResourcePath.h"
 #include "../lib/mapping/CMapInfo.h"
 #include "../lib/networkPacks/PacksForLobby.h"
@@ -1182,6 +1187,12 @@ uint64_t lastHeavyMs = 0;
 uint64_t lastCameraCenterMs = 0;
 std::string cachedObjectsJson = "\"objects\":[]";
 std::map<ObjectInstanceID, std::string> cachedTownJson;   // body without "index"/outer braces
+// engine-provided last battle outcome (see publishBattleResult); "null" until a battle ends
+std::string cachedLastBattle = "null";
+// Our side of the battle in progress, recorded by CPlayerInterface::battleStart.  Needed because
+// quick combat never creates a battle interface, so battleEnd cannot ask the battle callback there.
+int64_t currentBattleID = -1;
+int currentBattleOurSide = -1;
 
 uint64_t nowMs()
 {
@@ -1492,6 +1503,26 @@ std::string buildStateJson()
 	if (heavy)
 		cachedObjectsJson = objectsJson(cb);
 	s += "," + cachedObjectsJson;
+	// Scenario goals: CMapHeader::triggeredEvents carries the map's own victory/defeat conditions
+	// (the "capture town to win"-style descriptions the map's goal dialog shows).  Without this
+	// there is no way to know what "winning" means on a given map.
+	if (const CMapHeader * header = cb->getMapHeader())
+	{
+		s += ",\"scenario\":{\"name\":" + q(header->name.toString()) + ",\"events\":[";
+		bool firstEvent = true;
+		for (const TriggeredEvent & event : header->triggeredEvents)
+		{
+			if (!firstEvent) s += ",";
+			firstEvent = false;
+			s += "{\"effect\":"
+				+ std::string(event.effect.type == EventEffect::VICTORY ? "\"victory\"" : "\"defeat\"")
+				+ ",\"identifier\":" + q(event.identifier)
+				+ ",\"description\":" + q(event.description.toString())
+				+ ",\"on_fulfill\":" + q(event.onFulfill.toString()) + "}";
+		}
+		s += "]}";
+	}
+	s += ",\"last_battle\":" + cachedLastBattle;
 	s += "," + queryJson();
 	s += "," + infoJson();
 	s += "," + battleJson();
@@ -4119,6 +4150,95 @@ void autoDismissBattleResults()
 	}
 }
 
+// ---- battle outcome: taken straight from the engine ----------------------------------------
+// CPlayerInterface::battleEnd hands us the server's own BattleResult (winner, per-side casualties,
+// experience).  That is the fact to report -- inferring "we won" from troop totals is a guess, and
+// a wrong guess here means the agent keeps fighting a battle it already lost or stops after a win.
+void publishBattleResult(int64_t battleID, const void * battleResult)
+{
+	const auto * result = static_cast<const BattleResult *>(battleResult);
+	if (!result)
+		return;
+
+	// Which side were we?  NOT from BattleResult::attacker -- that field is only meaningful for a
+	// draw (see its declaration in PacksForClientBattle.h).  Ask the battle callback instead; it
+	// is still alive here because CPlayerInterface::battleEnd calls battleFinished() after us.
+	bool haveSide = false;
+	BattleSide ourSide = BattleSide::ATTACKER;
+	if (auto battleInt = CPlayerInterface::battleInt)
+	{
+		if (auto battle = battleInt->getBattle())
+		{
+			ourSide = battle->battleGetMySide();
+			haveSide = true;
+		}
+	}
+	if (!haveSide && currentBattleID == battleID && currentBattleOurSide >= 0)
+	{
+		// quick combat: no battle interface, use the side CPlayerInterface::battleStart told us
+		ourSide = static_cast<BattleSide>(currentBattleOurSide);
+		haveSide = true;
+	}
+	const BattleSide theirSide = ourSide == BattleSide::ATTACKER ? BattleSide::DEFENDER : BattleSide::ATTACKER;
+
+	std::string outcome = "unknown";
+	if (haveSide)
+	{
+		if (result->winner == ourSide)
+			outcome = "won";
+		else if (result->winner == theirSide)
+			outcome = "lost";
+		else
+			outcome = "draw";
+	}
+
+	const auto formatLosses = [](const std::map<CreatureID, si32> & losses) {
+		std::string text;
+		for (const auto & entry : losses)
+		{
+			if (entry.second <= 0)
+				continue;
+			if (!text.empty())
+				text += ",";
+			text += creatureName(entry.first.getNum()) + "x" + std::to_string(entry.second);
+		}
+		return text;
+	};
+
+	if (!haveSide)
+	{
+		// No battle callback: report both sides by the engine's own labels instead of guessing.
+		appendResult("BATTLE_END battle=" + std::to_string(battleID) + " outcome=unknown"
+			+ " winner=" + (result->winner == BattleSide::ATTACKER ? "attacker"
+				: result->winner == BattleSide::DEFENDER ? "defender" : "draw")
+			+ " attacker_losses=" + formatLosses(result->casualties[BattleSide::ATTACKER])
+			+ " defender_losses=" + formatLosses(result->casualties[BattleSide::DEFENDER]));
+		cachedLastBattle = "{\"battle\":" + std::to_string(battleID)
+			+ ",\"outcome\":\"unknown\",\"winner\":"
+			+ q(result->winner == BattleSide::ATTACKER ? "attacker"
+				: result->winner == BattleSide::DEFENDER ? "defender" : "draw") + "}";
+		return;
+	}
+
+	const std::string ourLosses = formatLosses(result->casualties[ourSide]);
+	const std::string theirLosses = formatLosses(result->casualties[theirSide]);
+	const bool weAttack = ourSide == BattleSide::ATTACKER;
+
+	appendResult("BATTLE_END battle=" + std::to_string(battleID) + " outcome=" + outcome
+		+ " we=" + (weAttack ? "attacker" : "defender")
+		+ " our_losses=" + (ourLosses.empty() ? std::string("none") : ourLosses)
+		+ " their_losses=" + (theirLosses.empty() ? std::string("none") : theirLosses)
+		+ " exp=" + std::to_string(result->exp[ourSide]));
+
+	// keep it readable from state.json as well
+	cachedLastBattle = "{\"battle\":" + std::to_string(battleID)
+		+ ",\"outcome\":" + q(outcome)
+		+ ",\"we\":" + q(weAttack ? "attacker" : "defender")
+		+ ",\"our_losses\":" + q(ourLosses)
+		+ ",\"their_losses\":" + q(theirLosses)
+		+ ",\"exp\":" + std::to_string(result->exp[ourSide]) + "}";
+}
+
 // ---- H3 "advanced options" for --agent-start -------------------------------------------
 // The MCP writes <bridge dir>/start_options.txt before launching the client:
 //   difficulty=0..4        player=<color index>
@@ -4450,6 +4570,20 @@ void AgentBridge::queueGameStart(const std::string & mapName)
 	startMapName = mapName;
 	startPhase = StartPhase::Reset;
 	startTicks = 0;
+}
+
+// Public entry (defined outside the anonymous namespace): the patch in CPlayerInterface::battleEnd
+// calls this with the engine's own BattleResult.
+void AgentBridge::handleBattleResult(int64_t battleID, const void * battleResult)
+{
+	publishBattleResult(battleID, battleResult);
+}
+
+// Public entry: the patch in CPlayerInterface::battleStart records which side we fight on.
+void AgentBridge::noteBattleSide(int64_t battleID, int side)
+{
+	currentBattleID = battleID;
+	currentBattleOurSide = side;
 }
 
 
