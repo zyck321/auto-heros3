@@ -57,6 +57,9 @@
 #include "../lib/mapObjects/CGCreature.h"
 #include "../lib/mapObjects/MiscObjects.h"
 #include "../lib/mapObjects/CGTownInstance.h"
+// Rewardable map objects (crypt / chest / bank / ...) are armed instances; their guards are
+// player-visible before entering, so objectsJson publishes them.
+#include "../lib/mapObjects/CRewardableObject.h"
 #include "../lib/CStack.h"
 #include "../lib/entities/artifact/CArtifact.h"
 #include "../lib/entities/hero/CHero.h"
@@ -1245,6 +1248,39 @@ std::string objectsJson(const std::shared_ptr<CCallback> & cb)
 			s += ownerJson(hero->tempOwner);
 			// D-007: level/army strength are not published blindly - only facts that the normal
 			// UI gives without opening a hero screen.  Strength projection is a later work item.
+		}
+		else if (const auto * rewardable = dynamic_cast<const CRewardableObject *>(obj))
+		{
+			// Rewardable map objects (crypt, treasure chest, resource pile, bank, ...) ARE armed
+			// instances: the guards live in their own army (CRewardableObject : public
+			// CArmedInstance).  That is the very data the player sees when they right-click such
+			// an object before walking in, so publishing it is player-visible, not a peek:
+			//   * whether it is guarded at all (CRewardableObject::isGuarded == stacksCount() > 0)
+			//   * the guard stacks themselves
+			// Without this the planner can only guess, and guessing "the crypt is safe" cost us
+			// a nonsense goal recommendation earlier tonight.
+			s += ",\"kind\":\"rewardable\"";
+			// CRewardableObject::isGuarded() is protected; it is literally
+			// `return stacksCount() > 0;` (CRewardableObject.cpp:43-46) and stacksCount() is the
+			// public CArmedInstance accessor, so use that.
+			const bool guarded = rewardable->stacksCount() > 0;
+			s += ",\"guarded\":" + std::string(guarded ? "true" : "false");
+			if (guarded)
+			{
+				s += ",\"guards\":[";
+				bool firstGuard = true;
+				for (const auto & slotEntry : rewardable->Slots())
+				{
+					const CStackInstance & stack = *slotEntry.second;
+					const int cid = stack.getCreatureID().getNum();
+					if (!firstGuard) s += ",";
+					firstGuard = false;
+					s += "{\"creature\":" + std::to_string(cid)
+						+ ",\"creature_name\":" + q(creatureName(cid))
+						+ ",\"count\":" + std::to_string(stack.getCount()) + "}";
+				}
+				s += "]";
+			}
 		}
 		else
 		{
