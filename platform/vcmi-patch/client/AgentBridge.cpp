@@ -1742,6 +1742,38 @@ void flushPendingRecruit()
 		+ " dest=" + step.dest);
 }
 
+void doBuyArtifact(std::istringstream & in)
+{
+	// Buy an artifact the town sells to a hero -- this is how the game's own merchant windows
+	// work (CCallback::buyArtifact, IGameActionCallback.h:71).  Spellbook and the four war
+	// machines are merely artifacts: SPELLBOOK=0, CATAPULT=3, BALLISTA=4, AMMO_CART=5,
+	// FIRST_AID_TENT=6 (EntityIdentifiers.h:798-804).
+	// Format: buy <heroIdx> <artifactID>
+	int heroIdx = -1, aid = -1;
+	in >> heroIdx >> aid;
+	auto cb = localCallback();
+	if (!cb)
+	{
+		appendResult("ERR no_game");
+		return;
+	}
+	auto heroes = cb->getHeroesInfo();
+	if (heroIdx < 0 || heroIdx >= static_cast<int>(heroes.size()))
+	{
+		appendResult("ERR bad_hero_index");
+		return;
+	}
+	if (aid < 0)
+	{
+		appendResult("ERR bad_artifact_id " + std::to_string(aid));
+		return;
+	}
+	const CGHeroInstance * hero = heroes[heroIdx];
+	cb->buyArtifact(hero, ArtifactID(aid));
+	appendResult("OK buy_artifact hero=" + std::to_string(heroIdx)
+		+ " aid=" + std::to_string(aid));
+}
+
 void doBuild(std::istringstream & in)
 {
 	int townIdx = -1, building = -1;
@@ -3528,6 +3560,7 @@ void executeCommandLine(const std::string & line)
 	else if (op == "reachable") doReachable(in);
 	else if (op == "end_turn") doEndTurn();
 	else if (op == "build") doBuild(in);
+	else if (op == "buy") doBuyArtifact(in);
 	else if (op == "recruit") doRecruit(in);
 	else if (op == "swap_stacks") doSwapStacks(in);
 	else if (op == "split") doSplit(in);

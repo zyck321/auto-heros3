@@ -398,6 +398,109 @@ def test_mcp_tool_source_guard() -> None:
     check('mcp: never probes outside the map box', 'observed_bounds(state)' in src)
 
 
+def test_guarded_tiles_are_refused() -> None:
+    """A tile inside a monster's control ring must never be a frontier candidate.
+
+    The engine's table (CMap::guardingCreaturePosition: monster tile + 8 neighbours, built for
+    the whole map at load time) is fog-independent, so this is what a human sees.  Two live
+    incidents made this a hard rule: a hero walked into a sprite's ring (lost 4 centaurs) and
+    into a centaur-captain's ring (survived only because it offered to join).
+    """
+    region = {}
+    for x in range(2, 8):
+        region[(x, 5, 0)] = {'tile': (x, 5, 0), 'reachable': True, 'guarded': x <= 4}
+    for x in range(2, 8):
+        region[(x, 4, 0)] = {'tile': (x, 4, 0), 'reachable': False, 'guarded': False}
+    candidates = F.frontier_candidates(region, (2, 5, 0), (10, 5, 0))
+    check('guarded: no guarded tile is a candidate',
+          all(not region[c['tile']].get('guarded') for c in candidates),
+          str([c['tile'] for c in candidates]))
+    check('guarded: the free tiles are still offered',
+          any(c['tile'][0] >= 5 for c in candidates), str([c['tile'] for c in candidates]))
+
+
+def test_guarded_parse() -> None:
+    """`guarded=1` comes back from a probe and lands in the parsed tile record."""
+    parsed = F.parse_probe_reply(
+        'seq=9 OK probe 10,9,0=1 guarded=1 turns=0 cost=1500 11,9,0=1 guarded=0 turns=0 cost=1500')
+    check('guarded: parsed for a guarded tile', parsed[(10, 9, 0)]['guarded'] == 1,
+          str(parsed.get((10, 9, 0))))
+    check('guarded: parsed as 0 next to it', parsed[(11, 9, 0)]['guarded'] == 0,
+          str(parsed.get((11, 9, 0))))
+    # Backwards compatibility: an old bridge without the field must not crash the parser.
+    old = F.parse_probe_reply('OK probe 5,5,0=1 turns=0 cost=100')
+    check('guarded: missing field defaults to 0', old[(5, 5, 0)]['guarded'] == 0,
+          str(old.get((5, 5, 0))))
+
+
+def test_pick_best_frontier() -> None:
+    """The AI-style goal picker: no direction, pure reveal-per-move."""
+    region = {}
+    # A corridor east of the hero; two candidates touch 1 and 3 shroud tiles.
+    for x in range(2, 9):
+        region[(x, 5, 0)] = {'tile': (x, 5, 0), 'reachable': True}
+    region[(4, 4, 0)] = {'tile': (4, 4, 0), 'reachable': False}     # one shroud tile up
+    for dx in (-1, 0, 1):                                            # a 3-wide shroud pocket
+        region[(7 + dx, 6, 0)] = {'tile': (7 + dx, 6, 0), 'reachable': False}
+    tile, ranked = F.pick_best_frontier(region, (2, 5, 0))
+    check('pick: returns a tile', tile is not None, str(tile))
+    # NOT "the tile that reveals most": the AI formula divides by movement cost, so a nearby
+    # 1-tile reveal (score 4.0 at depth 1) beats a far 3-tile reveal (score 3.2 at depth 5).
+    # What must hold is that the picked tile has the highest score of the ranked set.
+    check('pick: picks the highest reveal-per-move',
+          tile == ranked[0]['tile'] and
+          all(ranked[0]['reveal_score'] >= c['reveal_score'] for c in ranked),
+          f'{tile} score={ranked[0]["reveal_score"]:.2f} top3={[(c["tile"], round(c["reveal_score"], 2)) for c in ranked[:3]]}')
+    check('pick: never returns the hero tile or a visited one',
+          F.pick_best_frontier(region, (2, 5, 0), visited={(7, 5, 0)})[0] != (7, 5, 0))
+    # Nothing usable -> None, not an exception.
+    empty = {(2, 5, 0): {'tile': (2, 5, 0), 'reachable': True}}
+    check('pick: None when nothing is worth walking to',
+          F.pick_best_frontier(empty, (2, 5, 0))[0] is None)
+
+
+def test_visited_is_persisted(tmp_path=None) -> None:
+    """visited must survive the process (every DSH call is a new python process)."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        store = Path(tmp) / 'visited.json'
+        sim = FakeMap(hero=(2, 5))
+        explorer = F.FogExplorer(probe=sim.probe, move=sim.move, observe=sim.state,
+                                 hero=0, target=(16, 5, 0),
+                                 bounds=F.bounds_from_map(sim.w, sim.h),
+                                 max_steps=1, visited_store=store)
+        explorer.run()
+        check('visited: store file written', store.exists(), str(store))
+        second = F.FogExplorer(probe=sim.probe, move=sim.move, observe=sim.state,
+                               hero=0, target=(16, 5, 0),
+                               bounds=F.bounds_from_map(sim.w, sim.h),
+                               max_steps=1, visited_store=store)
+        check('visited: a new instance reloads it', len(second.visited) > 0,
+              str(sorted(second.visited)[:4]))
+
+
+def test_direct_step_is_recorded() -> None:
+    """The `direct` path is the common one (target one step away) and must record visited.
+
+    Live symptom when it did not: six days ping-ponging between (13,12) and (14,11).
+    """
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        store = Path(tmp) / 'visited.json'
+        sim = FakeMap(hero=(2, 5))
+        # Target reachable? FakeMap reveals around the hero, so (3,5) is reachable immediately.
+        explorer = F.FogExplorer(probe=sim.probe, move=sim.move, observe=sim.state,
+                                 hero=0, target=(3, 5, 0),
+                                 bounds=F.bounds_from_map(sim.w, sim.h),
+                                 max_steps=1, visited_store=store)
+        result = explorer.run()
+        check('direct: took the direct path', result['status'] == F.STATUS_DIRECT,
+              result['status'])
+        check('direct: the stepped tiles were recorded',
+              (3, 5, 0) in explorer.visited and len(explorer.visited) >= 2,
+              str(sorted(explorer.visited)))
+
+
 def main() -> int:
     test_parse_probe_reply()
     test_probe_command()
@@ -414,6 +517,11 @@ def main() -> int:
     test_battle_stops_exploration()
     test_revealed_but_walled_shroud_contact()
     test_query_blocks_and_auto_answer_continues()
+    test_guarded_tiles_are_refused()
+    test_guarded_parse()
+    test_pick_best_frontier()
+    test_visited_is_persisted()
+    test_direct_step_is_recorded()
     test_mcp_tool_source_guard()
     failed = [name for name, ok, _ in RESULTS if not ok]
     print(f'\n{len(RESULTS) - len(failed)}/{len(RESULTS)} checks passed')

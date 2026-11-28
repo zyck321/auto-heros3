@@ -1,0 +1,156 @@
+# -*- coding: utf-8 -*-
+"""Guards for tonight's bridge/action additions: handover+takeover, buy, open_town, guarded.
+
+Three kinds of checks, cheapest first:
+
+1. **Static contract** -- the Python action table and the C++ dispatch table must agree.  This is
+   the failure that actually bit us: `open_town` existed in `AgentBridge.cpp` but was never
+   registered in `ACTION_SPECS`, so `game_act` answered "unsupported action" and the buy/spellbook
+   path was unreachable.  A test that compares the two lists catches that in one second.
+
+2. **Bridge command shape** -- `_bridge_line()` must build the command the C++ side parses.
+
+3. **Behaviour that is provable offline** -- the guard flags in fog_path are covered by
+   test_fog_path.py; here we only assert the wiring exists.
+
+Everything that needs a live client (does handover really give the UI back? does buy really spend
+gold?) is verified live and recorded in README.md -- these tests only stop the wiring from silently
+regressing.
+"""
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+RESULTS: list[tuple[str, bool, str]] = []
+
+
+def check(name: str, ok: bool, detail: str = '') -> None:
+    RESULTS.append((name, bool(ok), detail))
+    print(f'{"PASS" if ok else "FAIL"} {name}' + (f'  ({detail})' if detail else ''))
+
+
+def _bridge_source() -> str:
+    return (ROOT / 'platform' / 'vcmi-patch' / 'client' / 'AgentBridge.cpp').read_text(encoding='utf-8')
+
+
+def _server_source() -> str:
+    return (ROOT / 'src' / 'auto_heros3' / 'mcp' / 'server.py').read_text(encoding='utf-8')
+
+
+def test_bridge_ops_are_registered() -> None:
+    """Every player-facing op the bridge dispatches must be reachable from Python."""
+    bridge = _bridge_source()
+    # `if (op == ...)` for the first branch, `else if` for the rest -- take both.
+    ops = set(re.findall(r'(?:else )?if \(op == "([a-z_0-9]+)"\)', bridge))
+
+    from auto_heros3.domain.action_specs import ACTION_SPECS
+    registered = set(ACTION_SPECS)
+
+    # Ops that are served by their own MCP tool or are bridge internals, not game_act actions.
+    not_actions = {
+        'army_info', 'battle_actions', 'close_window_safe', 'load_game', 'ping', 'probe',
+        'reachable', 'save_game', 'town_info', 'ui_tree',
+        'handover', 'takeover',           # dedicated bridge commands, tested below
+    }
+    missing = sorted(ops - registered - not_actions)
+    check('actions: no bridge op is unreachable from game_act', not missing, 'missing=' + str(missing))
+
+    # The reverse direction: every registered action must exist in the bridge dispatch
+    # (or be one of the two composite entries that map onto a bridge command).
+    composite = {'confirm_deployment'}  # maps to 'key return'
+    unknown = sorted(a for a in registered
+                     if a not in ops and a not in composite
+                     and ACTION_SPECS[a][0] not in ops)
+    check('actions: no registered action is a dead end', not unknown, 'unknown=' + str(unknown))
+
+
+def test_new_actions_have_specs() -> None:
+    from auto_heros3.domain.action_specs import ACTION_SPECS
+    expected = {
+        'buy': ('buy', ('hero', 'aid')),
+        'open_town': ('open_town', ('town',)),
+        'close_top': ('close_top', ()),
+        'close_window_safe': ('close_window_safe', ()),
+        'battle_click': ('battle_click', ('x', 'y')),
+    }
+    for action, spec in expected.items():
+        check(f'actions: {action} maps to {spec[0]}', ACTION_SPECS.get(action) == spec,
+              str(ACTION_SPECS.get(action)))
+
+
+def test_bridge_line_for_new_actions() -> None:
+    from auto_heros3.mcp.server import _bridge_line
+    check('bridge line: buy', _bridge_line('buy', {'hero': 0, 'aid': 6}) == 'buy 0 6',
+          _bridge_line('buy', {'hero': 0, 'aid': 6}))
+    check('bridge line: open_town', _bridge_line('open_town', {'town': 0}) == 'open_town 0',
+          _bridge_line('open_town', {'town': 0}))
+
+
+def test_handover_wiring() -> None:
+    """handover/takeover: C++ side, Python side, and the meaning of the reply line."""
+    header = (ROOT / 'platform' / 'vcmi-patch' / 'client' / 'AgentBridge.h').read_text(encoding='utf-8')
+    bridge = _bridge_source()
+    server = _server_source()
+
+    check('handover: header declares holdsControl', 'static bool holdsControl();' in header)
+    check('handover: header declares handover/takeover',
+          'static std::string handover();' in header and 'static std::string takeover();' in header)
+    # `holding` is what a human takeover flips; `started` alone only says the bridge launched.
+    check('handover: holding flag exists', re.search(r'std::atomic<bool>\s+holding', bridge) is not None)
+    check('handover: busy queries consult holdsControl',
+          bridge.count('if (!holdsControl())') >= 5, str(bridge.count('if (!holdsControl())')))
+    check('handover: refused while a query is pending',
+          'ERR has_pending_query' in bridge)
+    check('handover: bridge dispatch has both ops',
+          'op == "handover"' in bridge and 'op == "takeover"' in bridge)
+    check('handover: MCP tools defined',
+          'def game_handover(' in server and 'def game_takeover(' in server)
+    check('handover: MCP tools are serialized mutations',
+          "@_serialized_mutation('game_handover')" in server
+          and "@_serialized_mutation('game_takeover')" in server)
+    # The tool must derive `control` from the reply text, not from `ok` alone: a plain OK without
+    # `agent=off` would mean the handover was not actually applied.
+    check('handover: control derived from the reply line',
+          "'agent=off' in line" in server and "'agent=on' in line" in server)
+
+
+def test_guarded_wiring() -> None:
+    bridge = _bridge_source()
+    # Compare with whitespace stripped from BOTH sides (the source has spaces around '+=').
+    squashed = re.sub(r'\s+', '', bridge)
+    check('guarded: probe exports the field',
+          'guarded="+std::string(guardPos.isValid()' in squashed)
+    check('guarded: uses the engine table',
+          'getGuardingCreaturePosition' in bridge)
+
+
+def test_market_semantics_documented() -> None:
+    """`amount` is the SELL amount -- getting this wrong silently returns est_receive=0."""
+    bridge = _bridge_source()
+    check('market: amount is documented as the sell amount',
+          'amount' in bridge and 'est_receive' in bridge)
+    check('market: only RESOURCE_RESOURCE is supported',
+          'EMarketMode::RESOURCE_RESOURCE' in bridge and 'unsupported_market_mode' in bridge)
+
+
+def main() -> int:
+    sys.path.insert(0, str(ROOT / 'src'))
+    test_bridge_ops_are_registered()
+    test_new_actions_have_specs()
+    test_bridge_line_for_new_actions()
+    test_handover_wiring()
+    test_guarded_wiring()
+    test_market_semantics_documented()
+    failed = [name for name, ok, _ in RESULTS if not ok]
+    print(f'\n{len(RESULTS) - len(failed)}/{len(RESULTS)} checks passed')
+    if failed:
+        print('FAILED: ' + ', '.join(failed))
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -13,6 +13,8 @@ ACTION_SPECS = {
     'move': ('move_hero', ('hero', 'x', 'y', 'z')),
     'move_hero': ('move_hero', ('hero', 'x', 'y', 'z')),
     'build': ('build', ('town', 'id')),
+    # 买宝物：魔法书(0) 和战争机器 攻城车(3)/弩车(4)/弹药车(5)/医疗帐篷(6)
+    'buy': ('buy', ('hero', 'aid')),
     'recruit': ('recruit', ('town', 'level', 'amount')),
     'recruit_hero': ('recruit_hero', ('town', 'index')),
     # T40/C11: open the real hero screen (CPlayerInterface::openHeroWindow -> CHeroWindow).  The
@@ -45,5 +47,16 @@ ACTION_SPECS = {
     # (shipyard, quest windows, battle dialogs).  Coordinates are the same event-dispatcher
     # coordinates the ui_tree dump uses.  It is a plain single action with no verifier.
     'click': ('click', ('x', 'y')),
+    # These five existed in the bridge (AgentBridge.cpp dispatch) but were never registered here,
+    # so `game_act` answered "unsupported action" for them.  They are plain player actions:
+    #   open_town           open the town screen (and thereby actually VISIT the town -- a hero
+    #                       merely standing on the town tile has hero->getVisitedTown() == null,
+    #                       which makes buy/spellbook/war-machine requests fail server-side)
+    'open_town': ('open_town', ('town',)),
+    'close_top': ('close_top', ()),
+    'close_window_safe': ('close_window_safe', ()),
+    # a single key press (e.g. 'return'); the bridge takes the key name as one token
+    'key': ('key', ('name',)),
+    'battle_click': ('battle_click', ('x', 'y')),
 }
 ACTIONS = set(ACTION_SPECS)
