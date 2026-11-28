@@ -2884,6 +2884,7 @@ _INT_ARGS = {
     'target': (0, 999), 'creature': (0, 9999), 'spell': (0, 9999),
     'mode': (0, 10), 'trade_mode': (0, 10), 'sell': (0, 6), 'buy': (0, 6),
     'src_index': (0, 15), 'dst_index': (0, 15), 'src_slot': (0, 6), 'dst_slot': (0, 6),
+            'src_pos': (0, 30), 'dst_pos': (0, 30),
     'slot': (0, 6), 'slot_a': (0, 6), 'slot_b': (0, 6),
     'x': (0, 4095), 'y': (0, 4095), 'z': (0, 8),
 }

@@ -2014,6 +2014,104 @@ void doGarrisonHero(std::istringstream & in)
 		+ " visiting_to_garrison=" + entering + " garrison_to_visiting=" + leaving);
 }
 
+void doDismissHero(std::istringstream & in)
+{
+	// Dismiss a hero -- the hero screen's own button.  The engine action is
+	// CCallback::dismissHero(hero) (CCallback.h:56, sending DismissHero).
+	//   dismiss_hero <heroIdx>
+	int heroIdx = -1;
+	in >> heroIdx;
+	auto cb = localCallback();
+	if (!cb)
+	{
+		appendResult("ERR no_game");
+		return;
+	}
+	auto heroes = cb->getHeroesInfo();
+	if (heroIdx < 0 || heroIdx >= static_cast<int>(heroes.size()))
+	{
+		appendResult("ERR bad_hero_index");
+		return;
+	}
+	if (heroes.size() <= 1)
+	{
+		// A player with no hero at all cannot act on the map; the UI hides the button as well.
+		appendResult("ERR last_hero (refusing to dismiss the only hero)");
+		return;
+	}
+	const CGHeroInstance * hero = heroes[heroIdx];
+	const std::string name = hero->getNameTranslated();
+	const bool accepted = cb->dismissHero(hero);
+	appendResult("OK dismiss_hero hero=" + std::to_string(heroIdx) + " name=" + name
+		+ (accepted ? " accepted" : " refused_by_client"));
+}
+
+void doMoveArtifact(std::istringstream & in)
+{
+	// Move/equip/unequip an artifact.  The player drags it between slots in the hero screen; the
+	// engine action is CCallback::swapArtifacts(l1, l2) (CCallback.h:57), which is also what the
+	// hero screen uses for every drag.  Slots are ArtifactPosition numbers:
+	//   0..18  worn slots (EntityIdentifiers.h:756-760; 17 = SPELLBOOK, 18 = MISC5)
+	//   19+    backpack (BACKPACK_START = 19, EntityIdentifiers.h:761)
+	// Swapping with an empty destination moves the artifact (that is how "unequip"/"give" works).
+	//   move_artifact <srcHeroIdx> <srcSlot> <dstHeroIdx> <dstSlot>
+	int srcIdx = -1, srcSlot = -1, dstIdx = -1, dstSlot = -1;
+	in >> srcIdx >> srcSlot >> dstIdx >> dstSlot;
+	auto cb = localCallback();
+	if (!cb)
+	{
+		appendResult("ERR no_game");
+		return;
+	}
+	auto heroes = cb->getHeroesInfo();
+	if (srcIdx < 0 || srcIdx >= static_cast<int>(heroes.size()))
+	{
+		appendResult("ERR bad_src_hero_index");
+		return;
+	}
+	if (dstIdx < 0 || dstIdx >= static_cast<int>(heroes.size()))
+	{
+		appendResult("ERR bad_dst_hero_index");
+		return;
+	}
+	if (srcSlot < 0 || dstSlot < 0)
+	{
+		appendResult("ERR bad_slot");
+		return;
+	}
+	const CGHeroInstance * srcHero = heroes[srcIdx];
+	const CGHeroInstance * dstHero = heroes[dstIdx];
+	if (srcHero->id != dstHero->id)
+	{
+		// CGameHandler::moveArtifact refuses any cross-holder move unless isAllowedExchange() finds
+		// an open CGarrisonDialogQuery between the two holders (CGameHandler.cpp:2843 / :3671) --
+		// i.e. the player has the exchange window open (or one side is the town the other is
+		// visiting).  The bridge does not open that dialog, so a cross-hero move is always refused
+		// server-side with "That heroes cannot make any exchange!" while the client-side call still
+		// reports success.  Say so here instead of pretending the artifact moved.
+		appendResult("ERR cross_hero_needs_exchange_dialog (server requires an open exchange window "
+			"between two heroes; use a town (visiting hero <-> garrison) or move troops instead)");
+		return;
+	}
+	const ArtifactPosition from(srcSlot);
+	const ArtifactPosition to(dstSlot);
+	const CArtifactInstance * moving = srcHero->getArt(from);
+	if (!moving)
+	{
+		appendResult("ERR empty_source hero=" + std::to_string(srcIdx) + " slot="
+			+ std::to_string(srcSlot));
+		return;
+	}
+	// reuse the same name helper artifactsJson uses
+	const int movingTypeId = moving->getTypeId().getNum();
+	const std::string what = artifactName(movingTypeId);
+	const bool accepted = cb->swapArtifacts(ArtifactLocation(srcHero->id, from),
+	                                        ArtifactLocation(dstHero->id, to));
+	appendResult("OK move_artifact " + what + " src=" + std::to_string(srcIdx) + ":"
+		+ std::to_string(srcSlot) + " dst=" + std::to_string(dstIdx) + ":" + std::to_string(dstSlot)
+		+ (accepted ? " accepted" : " refused_by_client"));
+}
+
 void doBuild(std::istringstream & in)
 {
 	int townIdx = -1, building = -1;
@@ -3878,6 +3976,8 @@ void executeCommandLine(const std::string & line)
 	else if (op == "castle_gate") doCastleGate(in);
 	else if (op == "learn_skill") doLearnSkill(in);
 	else if (op == "garrison_hero") doGarrisonHero(in);
+	else if (op == "dismiss_hero") doDismissHero(in);
+	else if (op == "move_artifact") doMoveArtifact(in);
 	else if (op == "recruit") doRecruit(in);
 	else if (op == "swap_stacks") doSwapStacks(in);
 	else if (op == "split") doSplit(in);

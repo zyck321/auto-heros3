@@ -310,6 +310,43 @@ def test_recruit_hero_preflight_distinguishes_garrisoned_from_visiting() -> None
     check('recruit_hero: a visiting hero still blocks it', bool(err2), str(err2)[:80])
 
 
+def test_dismiss_hero() -> None:
+    """Dismissing a hero: allowed for one of several, refused for the last one.
+
+    Engine action is CCallback::dismissHero (CCallback.h:56) -- the hero screen's own button.
+    Live: dismissed 威尔斯凯 with two heroes, then the second attempt answered ERR last_hero.
+    """
+    bridge = _bridge_source()
+    check('dismiss_hero: uses cb->dismissHero', 'cb->dismissHero(' in bridge)
+    check('dismiss_hero: refuses the only hero', 'ERR last_hero' in bridge)
+    check('dismiss_hero: registered', 'dismiss_hero' in
+          __import__('auto_heros3.domain.action_specs', fromlist=['ACTION_SPECS']).ACTION_SPECS)
+
+
+def test_move_artifact() -> None:
+    """Equip / unequip within one hero works; cross-hero needs the exchange dialog.
+
+    CCallback::swapArtifacts (CCallback.h:57) is what the hero screen uses for every drag.
+    ArtifactPosition: 0..18 worn, 19+ backpack (EntityIdentifiers.h:756-761).
+    Live: 豺狼人连枷 worn slot 3 -> backpack 19 -> back to slot 3.
+
+    A cross-hero move is refused server-side unless isAllowedExchange() finds an open
+    CGarrisonDialogQuery between the two holders (CGameHandler.cpp:2843, :3671) -- live it answered
+    "That heroes cannot make any exchange!" while the client call still reported success.  The
+    bridge now refuses it up front instead of claiming the artifact moved.
+    """
+    bridge = _bridge_source()
+    from auto_heros3.domain.action_specs import ACTION_SPECS
+    check('move_artifact: uses swapArtifacts', 'cb->swapArtifacts(' in bridge)
+    check('move_artifact: registered with pos args',
+          ACTION_SPECS.get('move_artifact') == ('move_artifact',
+                                               ('src_hero', 'src_pos', 'dst_hero', 'dst_pos')),
+          str(ACTION_SPECS.get('move_artifact')))
+    check('move_artifact: refuses cross-hero readably',
+          'ERR cross_hero_needs_exchange_dialog' in bridge)
+    check('move_artifact: reports an empty source slot', 'ERR empty_source' in bridge)
+
+
 def main() -> int:
     sys.path.insert(0, str(ROOT / 'src'))
     test_bridge_ops_are_registered()
@@ -322,6 +359,8 @@ def main() -> int:
     test_recruit_refuses_when_the_army_is_full()
     test_recruit_clamps_to_available()
     test_recruit_hero_preflight_distinguishes_garrisoned_from_visiting()
+    test_dismiss_hero()
+    test_move_artifact()
     test_bridge_line_for_new_actions()
     test_handover_wiring()
     test_guarded_wiring()
