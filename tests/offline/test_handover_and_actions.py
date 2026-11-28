@@ -192,12 +192,33 @@ def test_learn_skill_is_the_university_route() -> None:
         check(f'learn_skill: refuses with {reason}', reason in bridge)
 
 
+def test_garrison_hero() -> None:
+    """"驻守": park the visiting hero in the town garrison.
+
+    The player drags the hero into the garrison panel; the engine action is
+    CCallback::swapGarrisonHero(town) -> GarrisonHeroSwap (lib/callback/CCallback.cpp:249, also
+    used by ExchangeSwapTownHeroes.cpp).  With an empty garrison it moves the visiting hero INTO
+    the garrison and leaves the town with no visitor -- that is what frees the town for another
+    hero, so one-way "put into garrison" would be wrong; it must stay a swap.
+    """
+    from auto_heros3.domain.action_specs import ACTION_SPECS
+    bridge = _bridge_source()
+    check('garrison_hero: registered', ACTION_SPECS.get('garrison_hero') == ('garrison_hero', ('town',)),
+          str(ACTION_SPECS.get('garrison_hero')))
+    check('garrison_hero: uses swapGarrisonHero', 'cb->swapGarrisonHero(' in bridge)
+    check('garrison_hero: refuses when the town has no hero',
+          'ERR no_hero_in_town' in bridge)
+    check('garrison_hero: reports both directions',
+          'visiting_to_garrison' in bridge and 'garrison_to_visiting' in bridge)
+
+
 def main() -> int:
     sys.path.insert(0, str(ROOT / 'src'))
     test_bridge_ops_are_registered()
     test_new_actions_have_specs()
     test_castle_gate_is_the_player_route()
     test_learn_skill_is_the_university_route()
+    test_garrison_hero()
     test_bridge_line_for_new_actions()
     test_handover_wiring()
     test_guarded_wiring()

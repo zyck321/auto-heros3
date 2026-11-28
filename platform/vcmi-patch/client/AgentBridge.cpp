@@ -1974,6 +1974,45 @@ void doLearnSkill(std::istringstream & in)
 		+ " market=" + std::to_string(marketId.getNum()));
 }
 
+void doGarrisonHero(std::istringstream & in)
+{
+	// "驻守": park the visiting hero in the town garrison (or swap it back out).
+	// The player does this by dragging the hero into the garrison panel of the town screen; the
+	// engine action is CCallback::swapGarrisonHero(town) -> GarrisonHeroSwap
+	// (lib/callback/CCallback.cpp:249, also used by ExchangeSwapTownHeroes.cpp).  With an empty
+	// garrison the swap puts the visiting hero INTO the garrison and leaves the town with no
+	// visiting hero -- which is what "驻守" means, and what frees the town for another hero.
+	//   garrison_hero <townIdx>
+	int townIdx = -1;
+	in >> townIdx;
+	auto cb = localCallback();
+	if (!cb)
+	{
+		appendResult("ERR no_game");
+		return;
+	}
+	auto towns = cb->getTownsInfo(false);          // own towns only
+	if (townIdx < 0 || townIdx >= static_cast<int>(towns.size()))
+	{
+		appendResult("ERR bad_town_index");
+		return;
+	}
+	const CGTownInstance * town = towns[townIdx];
+	const CGHeroInstance * visitor = town->getVisitingHero();
+	const CGHeroInstance * garrison = town->getGarrisonHero();
+	if (!visitor && !garrison)
+	{
+		appendResult("ERR no_hero_in_town (neither visiting nor garrisoned)");
+		return;
+	}
+	// After the swap: the garrison hero becomes the visitor and vice versa.
+	std::string entering = visitor ? visitor->getNameTranslated() : std::string("-");
+	std::string leaving = garrison ? garrison->getNameTranslated() : std::string("-");
+	cb->swapGarrisonHero(town);
+	appendResult("OK garrison_hero town=" + std::to_string(townIdx) + " " + town->getNameTranslated()
+		+ " visiting_to_garrison=" + entering + " garrison_to_visiting=" + leaving);
+}
+
 void doBuild(std::istringstream & in)
 {
 	int townIdx = -1, building = -1;
@@ -3763,6 +3802,7 @@ void executeCommandLine(const std::string & line)
 	else if (op == "buy") doBuyArtifact(in);
 	else if (op == "castle_gate") doCastleGate(in);
 	else if (op == "learn_skill") doLearnSkill(in);
+	else if (op == "garrison_hero") doGarrisonHero(in);
 	else if (op == "recruit") doRecruit(in);
 	else if (op == "swap_stacks") doSwapStacks(in);
 	else if (op == "split") doSplit(in);
