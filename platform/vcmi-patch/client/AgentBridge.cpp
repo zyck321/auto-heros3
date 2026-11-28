@@ -2137,6 +2137,34 @@ void doRecruit(std::istringstream & in)
 	const CArmedInstance * dst = town->getUpperArmy();
 	const std::string dest = (dst == static_cast<const CArmedInstance *>(town)) ? "town" : "hero";
 
+	// A destination army holds at most GameConstants::ARMY_SIZE (7) stacks.  Recruiting a creature
+	// it does not already have into a full army CRASHED the client (live: five recruits in a row on
+	// the test map, the fifth would have been the 8th stack -> "Disaster happened").  The game's own
+	// recruitment window greys the creature out in that case, so refuse here, before any packet.
+	if (dst)
+	{
+		bool mergesIntoExisting = false;
+		for (const auto & slot : dst->Slots())
+		{
+			if (slot.second && slot.second->getCreatureID() == creature)
+			{
+				mergesIntoExisting = true;
+				break;
+			}
+		}
+		const int stacks = static_cast<int>(dst->Slots().size());
+		if (!mergesIntoExisting && stacks >= GameConstants::ARMY_SIZE)
+		{
+			appendResult("ERR recruit_no_free_slot dest=" + dest
+				+ " stacks=" + std::to_string(stacks) + "/"
+				+ std::to_string(GameConstants::ARMY_SIZE)
+				+ " creature=" + std::to_string(creature.getNum())
+				+ " (that army is full and has no stack of this creature;"
+				+ " merge or move troops first)");
+			return;
+		}
+	}
+
 	if (!openTownScreen(town, true))
 	{
 		// GUI busy (dialog/battle on top): keep the packet-only fallback, same destination.

@@ -245,6 +245,24 @@ def test_recruit_reports_its_destination() -> None:
           '"town"' in bridge and '"hero"' in bridge)
 
 
+def test_recruit_refuses_when_the_army_is_full() -> None:
+    """Recruiting a NEW creature into a 7-stack army must be refused, not sent.
+
+    Live crash (test map, day 1): five recruits in a row filled the garrisoned hero's army to 7
+    stacks, the fifth recruit would have been the 8th -> "Disaster happened" and a 23 MB crash
+    dump.  The game's own recruitment window greys the creature out in that case, so the bridge
+    has to do the same.  Recruiting a creature the army ALREADY has must still go through (it
+    merges into that stack) -- verified live: full army, 小恶魔 1->3, no crash.
+    """
+    bridge = _bridge_source()
+    check('recruit: refuses a full army before sending',
+          'ERR recruit_no_free_slot' in bridge)
+    check('recruit: full check uses GameConstants::ARMY_SIZE',
+          'GameConstants::ARMY_SIZE' in bridge)
+    check('recruit: full check allows merging into an existing stack',
+          'mergesIntoExisting' in bridge)
+
+
 def main() -> int:
     sys.path.insert(0, str(ROOT / 'src'))
     test_bridge_ops_are_registered()
@@ -254,6 +272,7 @@ def main() -> int:
     test_garrison_hero()
     test_build_checks_building_mode()
     test_recruit_reports_its_destination()
+    test_recruit_refuses_when_the_army_is_full()
     test_bridge_line_for_new_actions()
     test_handover_wiring()
     test_guarded_wiring()
