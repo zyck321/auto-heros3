@@ -58,6 +58,8 @@ so the same code is covered by offline unit tests, used by the MCP tool
 """
 from __future__ import annotations
 
+import json
+import os
 import re
 
 # 8-neighbourhood: heroes move diagonally on the adventure map, so path distance (and the
@@ -234,6 +236,7 @@ def frontier_candidates(region: dict, hero_tile, target,
     if not walkable:
         return []
     depth = bfs_depth(hero_tile, walkable)
+    hero_distance = manhattan(hero_tile, target)
     candidates = []
     for tile in sorted(walkable):
         if tile in blocked:
@@ -264,15 +267,23 @@ def frontier_candidates(region: dict, hero_tile, target,
             # 我们拿不到 sightRadius，就用 8 邻接里未探明的格数当 tilesDiscovered，
             # 用 BFS 深度当移动力代价。平方是因为「一次揭开一大片」比「多走两格」值钱得多。
             'reveal_score': (shroud_contact + 1) ** 2 / max(1, depth.get(tile, 1 << 30)),
+            # 方向优先 —— 这一条是必须的，不是保守：AI 的 ExplorationHelper 也是先
+            # `scanSector(scanRadius)` 朝目标扫，只在扇区内部挑格子。把 reveal_score 放在
+            # 方向之上，会让英雄跑去「更能揭开」的开阔处、绕开目标（实测两套离线测试立刻
+            # 失败：目标 (16,5) 走不到）。所以：不倒退的候选先走，方向内才比揭开量。
+            'towards_target': manhattan(tile, target) < hero_distance,
         })
     # 同回合能到的先（多回合目标只走第一段，先用「更近目标」排序会白烧移动力）。
-    # 之后的主键换成 AI 的式子：**能揭开多少，比朝哪个方向更值钱**。
-    # 这一条是血换来的 —— 旧版把 distance 当主键，贴着目标方向摸，摸到就收工，
-    # 结果地下一大片从没看过（skill 里 D42 那条：宝箱/黄金/矿石×2/水银/宝石×2/守护神之盾/礼仪之戒）。
-    # distance 降到第三位，只在「揭开量相同」时当方向提示。
+    # 主键是 distance —— 这个接口的语义就是「往那边走」，目标是**约束**不是偏好：
+    # 把 reveal_score 抬到 distance 上面，英雄会跑去更能揭开的开阔处、绕开目标
+    # （实测：目标 (16,5) 走 16 步 zigzag 到 (18,7)，到不了）。
+    # reveal_score 只做**同距离段内**的优选：一样近的几格，挑揭开得多的那格。
+    # （D42 那个「目标拿到就收工、地下一大片没看过」是**上层不继续摸**的问题，
+    #  不是这个排序造成的 —— 那次小刻归错了原因。）
     candidates.sort(key=lambda cand: (cand['turns'] not in (None, 0),
+                                      cand['distance'],
                                       -cand['reveal_score'], cand['depth'],
-                                      cand['distance'], cand['tile']))
+                                      cand['tile']))
     return candidates
 
 
@@ -335,7 +346,8 @@ class FogExplorer:
                  bounds: tuple[int, int, int, int] | None = None,
                  radius: int = DEFAULT_RADIUS, max_radius: int = 12,
                  max_steps: int = DEFAULT_MAX_STEPS, log=None,
-                 end_turn=None, max_turns: int = 0, answer_query=None):
+                 end_turn=None, max_turns: int = 0, answer_query=None,
+                 visited_store=None):
         self.probe = probe
         self.move = move
         self.observe = observe
@@ -353,11 +365,46 @@ class FogExplorer:
         # Brute-force bookkeeping: candidates that already failed, tiles the hero already
         # stood on, and the last probe statistics (surfaced in the result for auditing).
         self.failed: set = set()
-        self.visited: set = set()
+        # `visited` MUST survive across process invocations: DSH calls this through a fresh
+        # python process every time, so an in-memory set is always empty and the "don't walk
+        # yesterday's border again" rule never fires -- observed live: two consecutive days
+        # walked (7,5)->(12,5)->(11,5) while the reachable region stayed at 144.
+        # Optional `visited_store` is a JSON file path to persist it in.
+        self.visited_store = visited_store
+        self.visited: set = self._load_visited()
         self.revealed: set = set()
         self.stats = {'probes': 0, 'probe_tiles': 0, 'region_reachable': 0,
                       'revealed_tiles': 0, 'region_growth': [], 'frontier_seen': 0,
                       'moves_sent': 0}
+
+    # -- persistent bookkeeping -----------------------------------------------------
+    def _load_visited(self) -> set:
+        """Load the walked-border set from ``visited_store`` (JSON list of [x,y,z])."""
+        if not self.visited_store:
+            return set()
+        try:
+            with open(self.visited_store, encoding='utf-8') as handle:
+                raw = json.load(handle)
+        except (OSError, ValueError):
+            return set()
+        out = set()
+        for item in raw if isinstance(raw, list) else []:
+            try:
+                out.add((int(item[0]), int(item[1]), int(item[2])))
+            except (TypeError, ValueError, IndexError):
+                continue
+        return out
+
+    def _save_visited(self) -> None:
+        if not self.visited_store:
+            return
+        tmp = str(self.visited_store) + '.tmp'
+        try:
+            with open(tmp, 'w', encoding='utf-8') as handle:
+                json.dump(sorted(self.visited), handle)
+            os.replace(tmp, self.visited_store)
+        except OSError:
+            pass
 
     # -- one probe round ------------------------------------------------------------
     def region_tiles(self, hero_tile):
@@ -485,9 +532,12 @@ class FogExplorer:
                         'turns': turns, 'trace': trace, 'stats': dict(self.stats),
                         'hint': 'the border is exhausted (walls/void) or the target is in '
                                 'another walkable component; try another hero or entrance'}
+            # SECOND ordering layer -- must agree with frontier_candidates: distance is the
+            # primary key (the target is a constraint), reveal_score only breaks ties among
+            # equally distant tiles.
             pool.sort(key=lambda cand: (cand['tile'] in recent,
-                                        cand['distance'], cand['depth'],
-                                        -cand['shroud_contact'], cand['tile']))
+                                        cand['distance'], -cand['reveal_score'],
+                                        cand['depth'], cand['tile']))
 
             moved = None
             interrupted = False
@@ -524,6 +574,7 @@ class FogExplorer:
             recent = ([current] + recent)[:2]
             self.visited.add(current)
             self.visited.add(moved['tile'])
+            self._save_visited()
             # The loop re-observes and re-probes: stepping on the border made the hero's
             # sight reveal the next ring of shroud, so the window content changes.
 

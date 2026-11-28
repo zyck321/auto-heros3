@@ -170,26 +170,30 @@ def test_frontier_ranking() -> None:
         region[(x, 4, 0)] = {'tile': (x, 4, 0), 'reachable': False}
     candidates = F.frontier_candidates(region, (2, 5, 0), (10, 5, 0))
     check('frontier: found candidates', len(candidates) >= 3, str(len(candidates)))
-    # INTENTIONAL BEHAVIOUR CHANGE (2026-11-29): the ranking now follows VCMI's own exploration
-    # scoring (AI/Nullkiller2/Helpers/ExplorationHelper.cpp:162):
-    #     value = tilesDiscovered^2 / movementCost
-    # In this corridor every border tile reveals exactly one shroud tile, so the scores differ
-    # only by movement cost -- and the cheapest (nearest) one wins.  The old assertion wanted
-    # the tile closest to the *target*, which is exactly the "walk toward the goal, stop when the
-    # goal is reached" behaviour that left a whole underground area unseen (skill note, D42).
-    # Direction is now the last tie-breaker instead of the primary key.
+    # RANKING (settled 2026-11-29): distance is the primary key, the VCMI AI's reveal-per-move
+    # score only breaks ties among equally distant tiles.
+    #   * `explore_toward` means "go that way" -- the target is a CONSTRAINT, not a preference.
+    #     Putting reveal_score above distance made the hero zigzag toward open ground and never
+    #     reach the target (live: 16 moves ending at (18,7) instead of (16,5)).
+    #   * The AI's ExplorationHelper (ExplorationHelper.cpp:162, tilesDiscovered^2/movementCost)
+    #     is still used, but inside a distance band -- which is also how the AI scopes its scan
+    #     (scanSector + ExplorationPoint).
+    #   * D42 ("goal reached, whole underground left unseen") was an upper-layer problem -- not
+    #     continuing to sweep after the goal -- and was wrongly blamed on this ordering.
     top = candidates[0]
-    check('frontier: highest reveal-per-move first',
-          all(top['reveal_score'] >= c['reveal_score'] for c in candidates), str(top))
-    check('frontier: cheapest reveal wins in a corridor',
-          # The hero's own tile (depth 0) is still listed here -- the caller filters it out
-          # afterwards ("never step on the tile you already stand on").  Compare against the
-          # cheapest tile that is NOT the hero's position.
-          top['depth'] == min(c['depth'] for c in candidates if c['tile'] != (2, 5, 0)),
-          str(top))
-    check('frontier: target direction is only the last tie-breaker',
-          [c['reveal_score'] for c in candidates]
-          == sorted((c['reveal_score'] for c in candidates), reverse=True))
+    check('frontier: nearest to target first',
+          top['distance'] == min(c['distance'] for c in candidates), str(top))
+    check('frontier: distance is non-decreasing',
+          [c['distance'] for c in candidates] == sorted(c['distance'] for c in candidates))
+    # Within one distance band the reveal score must be non-increasing.
+    bands: dict[int, list[dict]] = {}
+    for cand in candidates:
+        bands.setdefault(cand['distance'], []).append(cand)
+    check('frontier: reveal score orders each distance band',
+          all([c['reveal_score'] for c in band]
+              == sorted((c['reveal_score'] for c in band), reverse=True)
+              for band in bands.values()),
+          str({d: [round(c['reveal_score'], 2) for c in b] for d, b in bands.items()}))
     check('frontier: blocked set removes a candidate',
           all(c['tile'] != (7, 5, 0)
               for c in F.frontier_candidates(region, (2, 5, 0), (10, 5, 0),

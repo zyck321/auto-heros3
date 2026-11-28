@@ -5548,7 +5548,13 @@ def explore_toward(hero: int, x: int, y: int, z: int = 0, max_steps: int = 8,
     explorer = fp.FogExplorer(probe=probe, move=move, observe=observe, hero=hero,
                               target=(x, y, z), bounds=bounds, max_steps=max_steps,
                               end_turn=end_turn if max_turns else None,
-                              max_turns=max_turns)
+                              max_turns=max_turns,
+                              # The walked-border set has to outlive this python process:
+                              # every DSH tool call is a fresh process, so an in-memory set is
+                              # always empty and "don't walk yesterday's border again" never
+                              # fires.  Observed live: two days in a row walked the same two
+                              # tiles while the reachable region stayed at 144.
+                              visited_store=_dir() / 'explored_visited.json')
     def persist_failure(exc: Exception, attempted_status: str) -> dict:
         # If begin_attempt failed before the bridge call, the newest attempt never left the
         # process; mark it not-sent so the recovery consumer does not treat it as submitted.
