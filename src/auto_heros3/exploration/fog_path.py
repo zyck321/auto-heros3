@@ -298,6 +298,31 @@ def frontier_candidates(region: dict, hero_tile, target,
     return candidates
 
 
+def pick_best_frontier(region: dict, hero_tile, *, blocked=frozenset(), visited=frozenset()):
+    """Pick the frontier tile worth revealing most, WITHOUT a direction preference.
+
+    This is the VCMI AI's own way of choosing an exploration goal
+    (AI/Nullkiller2/Behaviors/ExplorationBehavior.cpp -> ExplorationHelper): it scores every
+    candidate border tile and takes the best one; there is no "target coordinate" in the AI's
+    exploration at all.  `explore_toward` needs a target, so this returns the tile to aim at.
+
+    Score = (adjacent-unrevealed-tiles + 1)^2 / bfs-depth, i.e. reveal-per-move
+    (ExplorationHelper.cpp:162: tilesDiscovered^2 / movementCost).
+
+    Returns (tile, candidates) -- tile is None when nothing is worth walking to.  Skipped:
+    guarded tiles (a monster's control ring), unreachable-by-BFS tiles, already-visited tiles,
+    and the hero's own tile.
+    """
+    cs = frontier_candidates(region, hero_tile, hero_tile, blocked=blocked)
+    usable = [c for c in cs
+              if c['tile'] != hero_tile and c['tile'] not in visited
+              and not region.get(c['tile'], {}).get('guarded')]
+    if not usable:
+        return None, []
+    usable.sort(key=lambda c: (-c['reveal_score'], c['depth'], c['tile']))
+    return usable[0]['tile'], usable
+
+
 def hero_tile(state: dict, hero: int):
     """Interaction tile of the hero (``tile``/``visitable``; ``pos`` is only the sprite anchor)."""
     heroes = (state or {}).get('heroes') or []
@@ -516,6 +541,13 @@ class FogExplorer:
                 trace.append({'step': len(trace), 'kind': 'direct', 'from': current,
                               'to': self.target, 'move': result})
                 if move_accepted(result):
+                    # Record the step.  Without this the `direct` path -- by far the most common
+                    # one when the chosen target is a single step away -- left `visited` untouched,
+                    # so the next call picked the very same tile again.  Observed live: six days
+                    # ping-ponging between (13,12) and (14,11).
+                    self.visited.add(current)
+                    self.visited.add(self.target)
+                    self._save_visited()
                     return {'ok': True, 'status': STATUS_DIRECT, 'hero_tile': current,
                             'target': self.target, 'move': result, 'turns': turns,
                             'trace': trace, 'stats': dict(self.stats)}
