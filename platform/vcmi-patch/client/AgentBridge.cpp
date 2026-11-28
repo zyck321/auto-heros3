@@ -759,6 +759,25 @@ std::string marketJson(const CGTownInstance * town, const std::shared_ptr<CCallb
 			}
 		}
 	}
+	s += "]";
+	// Which secondary skills can be bought here (Magic University mode).  Without this the caller
+	// has to guess skill ids -- and a wrong guess is rejected server-side with the unhelpful
+	// "That skill is unavailable!" (observed live).  The same call the university window uses:
+	// market->availableItemsIds(EMarketMode::RESOURCE_SKILL) (windows/GUIClasses.cpp:1166).
+	s += ",\"skill_offers\":[";
+	if (market->allowsTrade(EMarketMode::RESOURCE_SKILL))
+	{
+		bool firstSkill = true;
+		for (const TradeItemBuy & item : market->availableItemsIds(EMarketMode::RESOURCE_SKILL))
+		{
+			if (!firstSkill) s += ",";
+			firstSkill = false;
+			const int skillId = item.as<SecondarySkill>().getNum();
+			const CSkill * skill = SecondarySkill(skillId).toSkill();
+			s += "{\"id\":" + std::to_string(skillId)
+				+ ",\"name\":" + q(skill ? skill->getNameTranslated() : std::string("?")) + "}";
+		}
+	}
 	s += "]}";
 	return s;
 }
@@ -1903,38 +1922,56 @@ void doLearnSkill(std::istringstream & in)
 		appendResult("ERR bad_skill_id");
 		return;
 	}
-	// Find a university the player can actually use.
-	const CGObjectInstance * university = nullptr;
+	// A Magic University exists in TWO shapes and both sell secondary skills the same way:
+	//   * a map object (Obj::UNIVERSITY = 104, CGUniversity : public CGMarket)
+	//   * a town building (Conflux's 魔法学院, which declares marketModes: RESOURCE_SKILL and a
+	//     marketOffer list in CTownHandler.cpp:394) -- that one is the TOWN's market.
+	// Try the map object first, then fall back to a town whose market offers RESOURCE_SKILL.
+	ObjectInstanceID marketId;
+	const IMarket * market = nullptr;
 	for (const CGObjectInstance * obj : cb->getAllVisitableObjs())
 	{
 		if (obj && obj->ID == Obj::UNIVERSITY)
 		{
-			university = obj;
-			break;
+			market = cb->getMarket(obj->id);
+			if (market && market->allowsTrade(EMarketMode::RESOURCE_SKILL))
+			{
+				marketId = obj->id;
+				break;
+			}
+			market = nullptr;
 		}
 	}
-	if (!university)
-	{
-		appendResult("ERR no_university_visible (walk a hero next to one first)");
-		return;
-	}
-	const IMarket * market = cb->getMarket(university->id);
 	if (!market)
 	{
-		appendResult("ERR no_market_at_university");
-		return;
+		for (const CGTownInstance * t : cb->getTownsInfo(false))
+		{
+			const IMarket * m = cb->getMarket(t->id);
+			if (m && m->allowsTrade(EMarketMode::RESOURCE_SKILL))
+			{
+				// Only usable when a hero is standing in that town -- the same visit rule the
+				// town screen enforces.
+				if (t->getVisitingHero())
+				{
+					market = m;
+					marketId = t->id;
+					break;
+				}
+			}
+		}
 	}
-	if (!market->allowsTrade(EMarketMode::RESOURCE_SKILL))
+	if (!market)
 	{
-		appendResult("ERR university_mode_unsupported");
+		appendResult("ERR no_university_visible (no map university and no town building that "
+		             "sells RESOURCE_SKILL; a hero must be standing in the town)");
 		return;
 	}
 	const CGHeroInstance * hero = heroes[heroIdx];
-	cb->trade(university->id, EMarketMode::RESOURCE_SKILL, GameResID(GameResID::GOLD),
+	cb->trade(marketId, EMarketMode::RESOURCE_SKILL, GameResID(GameResID::GOLD),
 	          SecondarySkill(skillId), 1, hero);
 	appendResult("OK learn_skill hero=" + std::to_string(heroIdx)
 		+ " skill=" + std::to_string(skillId)
-		+ " cost=gold town=" + university->getObjectName());
+		+ " market=" + std::to_string(marketId.getNum()));
 }
 
 void doBuild(std::istringstream & in)
