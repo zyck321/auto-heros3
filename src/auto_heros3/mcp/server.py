@@ -3281,10 +3281,26 @@ def _precondition_error(cmd: str, args: dict, before: dict) -> str | None:
             if isinstance(available, list) and not available:
                 return (f'town {args.get("town")} offers no hero to hire '
                         f'(tavern not built or the hero pool is empty); nothing to send')
+            # `hero_visiting` is published on the town OBJECT, not on the towns[] entry; a
+            # garrisoned hero also stands on the town tile, so the position fallback used to
+            # report "visiting hero" for a town whose hero was merely garrisoned and blocked a
+            # hire the server would have allowed.  Prefer the real flag.
             visiting = town.get('hero_visiting')
+            garrisoned = town.get('hero_in_garrison')
+            if not isinstance(visiting, bool):
+                for obj in before.get('objects') or []:
+                    if not isinstance(obj, dict) or obj.get('kind') != 'town':
+                        continue
+                    if obj.get('id') != town.get('id'):
+                        continue
+                    if isinstance(obj.get('hero_visiting'), bool):
+                        visiting = obj['hero_visiting']
+                    if isinstance(obj.get('hero_in_garrison'), bool):
+                        garrisoned = obj['hero_in_garrison']
+                    break
             if not isinstance(visiting, bool):
                 town_pos = _town_position(before, args.get('town'))
-                visiting = bool(town_pos) and any(
+                visiting = (not garrisoned) and bool(town_pos) and any(
                     _hero_position(before, hero.get('index')) == town_pos
                     for hero in before.get('heroes') or [] if isinstance(hero, dict))
             if visiting:

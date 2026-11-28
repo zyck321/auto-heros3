@@ -279,6 +279,37 @@ def test_recruit_clamps_to_available() -> None:
           'ERR recruit_none_available' in bridge)
 
 
+def test_recruit_hero_preflight_distinguishes_garrisoned_from_visiting() -> None:
+    """A garrisoned hero also stands on the town tile -- it must not count as "visiting".
+
+    The pre-flight read `hero_visiting` off the towns[] entry, where it does not exist, then fell
+    back to comparing hero positions with the town tile.  A garrisoned hero sits on that tile, so
+    `recruit_hero` was rejected ("town has a visiting hero") while the server would have allowed
+    it.  Live: after garrisoning 斯尔维亚 the second hire was refused; with the flag read from the
+    town OBJECT it went through and 德加尔 joined for 2500 gold.
+    """
+    from auto_heros3.mcp.server import _precondition_error
+    town_tile = {'id': 7, 'index': 3, 'name': 'T'}
+    hero = {'index': 2, 'tile': [22, 25, 0], 'pos': [23, 25, 0]}
+    base = {
+        'towns': [town_tile],
+        'heroes': [hero],
+        'objects': [{'id': 7, 'kind': 'town', 'name': 'T',
+                     'hero_visiting': False, 'hero_in_garrison': True}],
+    }
+    err = _precondition_error('recruit_hero', {'town': 3, 'index': 1}, base)
+    check('recruit_hero: garrisoned hero does not block the hire', err is None, str(err))
+
+    visiting = {
+        'towns': [town_tile],
+        'heroes': [hero],
+        'objects': [{'id': 7, 'kind': 'town', 'name': 'T',
+                     'hero_visiting': True, 'hero_in_garrison': False}],
+    }
+    err2 = _precondition_error('recruit_hero', {'town': 3, 'index': 1}, visiting)
+    check('recruit_hero: a visiting hero still blocks it', bool(err2), str(err2)[:80])
+
+
 def main() -> int:
     sys.path.insert(0, str(ROOT / 'src'))
     test_bridge_ops_are_registered()
@@ -290,6 +321,7 @@ def main() -> int:
     test_recruit_reports_its_destination()
     test_recruit_refuses_when_the_army_is_full()
     test_recruit_clamps_to_available()
+    test_recruit_hero_preflight_distinguishes_garrisoned_from_visiting()
     test_bridge_line_for_new_actions()
     test_handover_wiring()
     test_guarded_wiring()
