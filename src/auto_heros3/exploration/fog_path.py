@@ -75,8 +75,8 @@ DEFAULT_MAX_STEPS = 8
 FULL_LEVEL_PROBE_TILES = 8192
 
 _TILE_RE = re.compile(r'(-?\d+),(-?\d+),(-?\d+)=([01])')
-_FACT_RE = re.compile(r'(turns|cost|len|teleport|embark)=(-?\d+)')
-_PROBE_FACTS = ('turns', 'cost', 'len', 'teleport', 'embark')
+_FACT_RE = re.compile(r'(turns|cost|len|teleport|embark|guarded)=(-?\d+)')
+_PROBE_FACTS = ('turns', 'cost', 'len', 'teleport', 'embark', 'guarded')
 
 MOVE_ACCEPTED = ('completed', 'submitted')
 
@@ -115,7 +115,9 @@ def parse_probe_reply(reply: str) -> dict[tuple[int, int, int], dict]:
             tile = (int(tile_match.group(1)), int(tile_match.group(2)), int(tile_match.group(3)))
             current = {'tile': tile, 'reachable': tile_match.group(4) == '1'}
             for fact in _PROBE_FACTS:
-                current[fact] = 0 if fact in ('teleport', 'embark') else None
+                # `guarded` defaults to 0 (unknown -> treat as safe, same as before this field
+                # existed); the flags too.
+                current[fact] = 0 if fact in ('teleport', 'embark', 'guarded') else None
             out[tile] = current
             continue
         fact_match = _FACT_RE.fullmatch(token)
@@ -238,6 +240,7 @@ def frontier_candidates(region: dict, hero_tile, target,
     depth = bfs_depth(hero_tile, walkable)
     hero_distance = manhattan(hero_tile, target)
     candidates = []
+    guarded_skipped = 0
     for tile in sorted(walkable):
         if tile in blocked:
             continue
@@ -247,6 +250,14 @@ def frontier_candidates(region: dict, hero_tile, target,
         # exploration run picked a tile 30 steps away in a dead pocket (observed live
         # 2026-11-29).  Dropping them here is what keeps the score meaningful.
         if tile != hero_tile and depth.get(tile, 1 << 30) >= (1 << 30):
+            continue
+        # Monsters control their own tile plus the 8 neighbours (CMap::guardingCreaturePosition);
+        # stepping into that ring starts a fight.  The engine's table covers the WHOLE map and is
+        # fog-independent, so this is exactly what a human sees: the danger ring is known even
+        # where the tile itself is dark.  A real player does not cut the corner of a stack, so
+        # neither do we -- refused here rather than "warned about".
+        if region[tile].get('guarded'):
+            guarded_skipped += 1
             continue
         shroud_contact = 0
         for neighbour in neighbours8(tile):
@@ -527,11 +538,22 @@ class FogExplorer:
             # end-of-turn so a new day does not replay the same tour.
             pool = [cand for cand in candidates if cand['tile'] not in self.visited]
             if not pool:
+                # Say WHY the border is exhausted.  "every tile was visited" and "every tile is
+                # inside a monster's control ring" need completely different next actions
+                # (look elsewhere vs. come back with an army), so do not blur them.
+                guarded_total = sum(1 for data in region.values() if data.get('guarded'))
+                exhausted_by_monsters = guarded_total > 0 and not candidates
                 return {'ok': False, 'status': STATUS_STUCK, 'hero_tile': current,
-                        'reason': 'every shroud-border tile in the probed area was visited',
+                        'reason': ('every shroud-border tile here is inside a monster\'s control '
+                                   'ring (%d guarded tiles probed)' % guarded_total)
+                                  if exhausted_by_monsters else
+                                  'every shroud-border tile in the probed area was visited',
+                        'guarded_tiles': guarded_total,
                         'turns': turns, 'trace': trace, 'stats': dict(self.stats),
-                        'hint': 'the border is exhausted (walls/void) or the target is in '
-                                'another walkable component; try another hero or entrance'}
+                        'hint': ('monsters own the whole border here; bring an army or probe '
+                                 'another direction') if exhausted_by_monsters else
+                                ('the border is exhausted (walls/void) or the target is in '
+                                 'another walkable component; try another hero or entrance')}
             # SECOND ordering layer -- must agree with frontier_candidates: distance is the
             # primary key (the target is a constraint), reveal_score only breaks ties among
             # equally distant tiles.

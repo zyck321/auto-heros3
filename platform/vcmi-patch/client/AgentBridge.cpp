@@ -1496,6 +1496,14 @@ void doProbe(std::istringstream & in)
 		const bool reachable = info->getPath(path, int3(x, y, z));
 		out += " " + std::to_string(x) + "," + std::to_string(y) + "," + std::to_string(z)
 			+ "=" + (reachable ? "1" : "0");
+		// `guarded`: is this tile inside some monster's control area?  Comes from the engine's
+		// own precomputed CMap::guardingCreaturePositions table (CMap.cpp:361 -- a monster covers
+		// its own tile plus the 8 neighbours), which is built for the WHOLE map at load time and
+		// therefore does NOT depend on fog of war.  That matches what a human player knows: the
+		// danger zone around a monster is visible even where the tile itself is not.
+		// Reported for every probed tile, reachable or not - the fog does not hide it.
+		const int3 guardPos = cb->getGuardingCreaturePosition(int3(x, y, z));
+		out += " guarded=" + std::string(guardPos.isValid() ? "1" : "0");
 		if (reachable && !path.nodes.empty())
 		{
 			// Path facts the player can see in the UI: turn count, movement cost, path length and
