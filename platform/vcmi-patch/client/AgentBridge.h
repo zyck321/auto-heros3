@@ -45,6 +45,22 @@ public:
 	/// True if the bridge was started (i.e. --agent-view was given)
 	static bool enabled();
 
+	/// True if the agent currently HOLDS control (started and not handed over).
+	/// Every query hook must consult this: when it is false the hook returns false and
+	/// the normal player UI is created instead -- that is what makes a human able to
+	/// take the mouse back and keep playing without a stuck blocking dialog.
+	static bool holdsControl();
+
+	/// Hand control back to the human player.  Reactivates the normal UI for all
+	/// blocking queries (level-up, blocking dialog, garrison, teleport, info) and stops
+	/// consuming them.  Refused while a query is still pending: answer it first, or the
+	/// game would keep waiting for a reply that the UI can no longer give.
+	/// Returns the result line that is echoed to results.log.
+	static std::string handover();
+
+	/// Take control back from the human player (inverse of handover).
+	static std::string takeover();
+
 	/// Stop the poller thread (used on shutdown); idempotent
 	static void stop();
 

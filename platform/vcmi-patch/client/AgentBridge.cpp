@@ -102,6 +102,11 @@ std::string sessionId;
 std::atomic<int64_t> currentCmdSeq{0};
 std::atomic<bool> inCommand{false};
 std::atomic<bool> started{false};
+// Handover support: `started` means "the bridge was launched"; `holding` means "the agent
+// currently owns the input and all blocking queries".  A human taking the mouse back only
+// needs `holding` to go false -- the bridge thread keeps running, so control can be taken
+// again without restarting the game.
+std::atomic<bool> holding{true};
 std::atomic<bool> stopping{false};
 std::thread poller;
 std::mutex ioMutex;
@@ -3549,6 +3554,10 @@ void executeCommandLine(const std::string & line)
 	else if (op == "open_hero") doOpenHero(in);
 	else if (op == "key") doKeyPress(in);
 	else if (op == "ping") appendResult("OK ping");
+	// handover / takeover: give the mouse back to the human, or take it again.  The bridge
+	// thread keeps running in both directions, so neither needs a game restart.
+	else if (op == "handover") appendResult(AgentBridge::handover());
+	else if (op == "takeover") appendResult(AgentBridge::takeover());
 	else if (!op.empty() && op[0] != '#')
 		appendResult("ERR unknown_op " + op);
 }
@@ -3983,7 +3992,7 @@ void AgentBridge::queueGameStart(const std::string & mapName)
 bool AgentBridge::handleLevelUpQuery(const CGHeroInstance * hero, PrimarySkill primary,
                                      const std::vector<SecondarySkill> & skills, int64_t queryID)
 {
-	if (!started.load())
+	if (!holdsControl())
 		return false;
 	// The primary skill point is applied automatically; only the secondary skill choice is
 	// a query.  Reply index = position in this (unsorted) vector, as CLevelWindow does.
@@ -4011,7 +4020,7 @@ bool AgentBridge::handleLevelUpQuery(const CGHeroInstance * hero, PrimarySkill p
 bool AgentBridge::handleBlockingDialog(const std::string & text, const std::vector<Component> & components,
                                        int64_t askID, bool selection, bool cancel)
 {
-	if (!started.load())
+	if (!holdsControl())
 		return false;
 	std::vector<std::string> options;
 	for (size_t i = 0; i < components.size(); ++i)
@@ -4025,7 +4034,7 @@ bool AgentBridge::handleBlockingDialog(const std::string & text, const std::vect
 
 bool AgentBridge::handleInfoDialog(const std::string & text)
 {
-	if (!started.load())
+	if (!holdsControl())
 		return false;
 	{
 		std::lock_guard<std::mutex> lock(infoMutex);
@@ -4039,7 +4048,7 @@ bool AgentBridge::handleInfoDialog(const std::string & text)
 
 bool AgentBridge::handleGarrisonDialog(int64_t queryID)
 {
-	if (!started.load())
+	if (!holdsControl())
 		return false;
 	// The garrison window is not a question: opening and closing it answers "done".
 	auto cb = localCallback();
@@ -4051,7 +4060,7 @@ bool AgentBridge::handleGarrisonDialog(int64_t queryID)
 
 void AgentBridge::notePuzzleMap()
 {
-	if (!started.load())
+	if (!holdsControl())
 		return;
 	// Shown for a moment (so it ends up in the recording), then closed by the frame tick - an
 	// agent cannot click the OK button and would otherwise sit in front of this window.
@@ -4061,7 +4070,7 @@ void AgentBridge::notePuzzleMap()
 
 bool AgentBridge::handleTeleportDialog(const std::vector<std::string> & exits, bool impassable, int64_t askID)
 {
-	if (!started.load())
+	if (!holdsControl())
 		return false;
 	std::vector<std::string> options;
 	for (size_t i = 0; i < exits.size(); ++i)
@@ -4080,6 +4089,44 @@ bool AgentBridge::handleTeleportDialog(const std::vector<std::string> & exits, b
 bool AgentBridge::enabled()
 {
 	return started.load();
+}
+
+bool AgentBridge::holdsControl()
+{
+	return started.load() && holding.load();
+}
+
+std::string AgentBridge::handover()
+{
+	if (!started.load())
+		return "ERR not_started";
+	{
+		std::lock_guard<std::mutex> lock(queryMutex);
+		if (pendingQuery.active)
+		{
+			// Deliberately NOT auto-answering: there is no single "cancel" value that is legal
+			// for every query type (level_up wants 0..n-1, yes_no wants 0..1, teleport uses -1),
+			// so answering here would mean making the player's decision for them.  Refuse and
+			// name the query instead -- the agent answers it, then hands over.
+			return "ERR has_pending_query " + std::to_string(pendingQuery.id) + " " + pendingQuery.type;
+		}
+	}
+	if (holding.exchange(false))
+	{
+		logGlobal->info("AgentBridge: control handed over to the player");
+		return "OK handover agent=off ui=on";
+	}
+	return "OK handover_already";
+}
+
+std::string AgentBridge::takeover()
+{
+	if (!started.load())
+		return "ERR not_started";
+	if (holding.exchange(true))
+		return "OK takeover_already";
+	logGlobal->info("AgentBridge: control taken back by the agent");
+	return "OK takeover agent=on ui=off";
 }
 
 void AgentBridge::start(const std::string & dir)
