@@ -20,9 +20,12 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $src = Join-Path $root 'vendor\vcmi-src'
-$vs = 'C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools'
+$vs = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools'
 $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
-$ninja = 'C:\msys64\mingw64\bin\ninja.exe'
+# 本机没有 msys2：cmake / ninja 都用 VS BuildTools 自带的那份
+$vsTools = Join-Path $vs 'Common7\IDE\CommonExtensions\Microsoft\CMake'
+$ninja = Join-Path $vsTools 'Ninja\ninja.exe'
+$cmake = Join-Path $vsTools 'CMake\bin\cmake.exe'
 $log = Join-Path $root 'var\logs\vcmi-build.log'
 
 if (-not (Test-Path $vcvars)) { throw "vcvars64.bat not found: $vcvars" }
@@ -51,8 +54,8 @@ Push-Location $src
 try {
     if (Test-Path 'conan-msvc\conanrun.ps1') { . .\conan-msvc\conanrun.ps1 }
 
-    & 'C:\msys64\mingw64\bin\cmake.exe' -S . -B build -G Ninja `
-        -DCMAKE_MAKE_PROGRAM=C:/msys64/mingw64/bin/ninja.exe `
+    & $cmake -S . -B build -G Ninja `
+        -DCMAKE_MAKE_PROGRAM="$ninja" `
         -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl `
         --toolchain conan-msvc/conan_toolchain.cmake `
         -DCMAKE_BUILD_TYPE=RelWithDebInfo 2>&1 | Select-Object -Last 4

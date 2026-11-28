@@ -170,10 +170,26 @@ def test_frontier_ranking() -> None:
         region[(x, 4, 0)] = {'tile': (x, 4, 0), 'reachable': False}
     candidates = F.frontier_candidates(region, (2, 5, 0), (10, 5, 0))
     check('frontier: found candidates', len(candidates) >= 3, str(len(candidates)))
-    check('frontier: nearest to target first',
-          candidates[0]['tile'] == (7, 5, 0), str(candidates[0]))
-    check('frontier: sorted by distance then depth',
-          [c['distance'] for c in candidates] == sorted(c['distance'] for c in candidates))
+    # INTENTIONAL BEHAVIOUR CHANGE (2026-11-29): the ranking now follows VCMI's own exploration
+    # scoring (AI/Nullkiller2/Helpers/ExplorationHelper.cpp:162):
+    #     value = tilesDiscovered^2 / movementCost
+    # In this corridor every border tile reveals exactly one shroud tile, so the scores differ
+    # only by movement cost -- and the cheapest (nearest) one wins.  The old assertion wanted
+    # the tile closest to the *target*, which is exactly the "walk toward the goal, stop when the
+    # goal is reached" behaviour that left a whole underground area unseen (skill note, D42).
+    # Direction is now the last tie-breaker instead of the primary key.
+    top = candidates[0]
+    check('frontier: highest reveal-per-move first',
+          all(top['reveal_score'] >= c['reveal_score'] for c in candidates), str(top))
+    check('frontier: cheapest reveal wins in a corridor',
+          # The hero's own tile (depth 0) is still listed here -- the caller filters it out
+          # afterwards ("never step on the tile you already stand on").  Compare against the
+          # cheapest tile that is NOT the hero's position.
+          top['depth'] == min(c['depth'] for c in candidates if c['tile'] != (2, 5, 0)),
+          str(top))
+    check('frontier: target direction is only the last tie-breaker',
+          [c['reveal_score'] for c in candidates]
+          == sorted((c['reveal_score'] for c in candidates), reverse=True))
     check('frontier: blocked set removes a candidate',
           all(c['tile'] != (7, 5, 0)
               for c in F.frontier_candidates(region, (2, 5, 0), (10, 5, 0),

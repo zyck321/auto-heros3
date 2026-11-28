@@ -2182,6 +2182,71 @@ def _stop_active_recording() -> dict | None:
 
 
 @mcp.tool()
+@_serialized_mutation('game_handover')
+def game_handover() -> dict:
+    """Hand control back to the human player: the blocking dialogs the bridge used to swallow
+    (level-up skill choice, blocking dialog, garrison, info, teleport) go back to the real UI,
+    so the person at the keyboard gets normal mouse/keyboard play on the *same* running game --
+    no restart, no stuck window.
+
+    Use this whenever the user says they want to take over, play themselves, or look at
+    something on their own.  Call ``game_takeover`` to resume afterwards.
+
+    Refused while a query is still pending (``has_pending_query``): answer it first with
+    ``game_act('answer', ...)``.  The bridge deliberately does not pick a cancel value for you --
+    the legal "cancel" differs per query type, so guessing would make the player's decision.
+
+    The result says which side now owns the input: ``agent=off ui=on`` means the human does.
+    """
+    try:
+        _require_lease()
+    except Exception as exc:  # noqa: BLE001
+        return {'ok': False, 'error': f'{type(exc).__name__}: {exc}'}
+    try:
+        res = _agent().execute('handover', result_timeout=10.0)
+    except Exception as exc:  # noqa: BLE001
+        return {'ok': False, 'error': f'{type(exc).__name__}: {exc}'}
+    status = getattr(res, 'status', 'UNKNOWN')
+    line = (getattr(res, 'line', '') or '').strip()
+    if 'has_pending_query' in line:
+        parts = line.split()
+        return {'ok': False, 'error': 'has_pending_query', 'status': status, 'line': line,
+                'query_id': parts[2] if len(parts) > 2 else None,
+                'query_type': parts[3] if len(parts) > 3 else None,
+                'hint': 'answer the pending query first (game_act answer), then hand over again'}
+    ok = status == 'COMPLETED' and 'agent=off' in line
+    return {'ok': ok, 'status': status, 'line': line,
+            'control': 'human' if ok else 'agent',
+            'hint': ('human now owns input; the game keeps running, call game_takeover to resume'
+                     if ok else 'handover not confirmed -- observe before retrying')}
+
+
+@mcp.tool()
+@_serialized_mutation('game_takeover')
+def game_takeover() -> dict:
+    """Take control back from the human player (inverse of ``game_handover``).
+
+    The bridge starts swallowing the blocking dialogs again and the agent drives the game.
+    Use it when the user says they are done and the agent should continue.
+    """
+    try:
+        _require_lease()
+    except Exception as exc:  # noqa: BLE001
+        return {'ok': False, 'error': f'{type(exc).__name__}: {exc}'}
+    try:
+        res = _agent().execute('takeover', result_timeout=10.0)
+    except Exception as exc:  # noqa: BLE001
+        return {'ok': False, 'error': f'{type(exc).__name__}: {exc}'}
+    status = getattr(res, 'status', 'UNKNOWN')
+    line = (getattr(res, 'line', '') or '').strip()
+    ok = status == 'COMPLETED' and 'agent=on' in line
+    return {'ok': ok, 'status': status, 'line': line,
+            'control': 'agent' if ok else 'human',
+            'hint': ('agent owns input again' if ok
+                     else 'takeover not confirmed -- observe before retrying')}
+
+
+@mcp.tool()
 @_serialized_mutation('game_pause')
 def game_pause(reason: str) -> dict:
     """Pause a still-playable run when the time budget is too long; the user decides next.

@@ -238,6 +238,13 @@ def frontier_candidates(region: dict, hero_tile, target,
     for tile in sorted(walkable):
         if tile in blocked:
             continue
+        # A tile the BFS could not reach from the hero is NOT a usable frontier candidate, even
+        # when the probe marked it reachable: with `reveal_score` as the primary key such a tile
+        # scores ~0 and would only win when every real candidate ties at 0 -- which is how an
+        # exploration run picked a tile 30 steps away in a dead pocket (observed live
+        # 2026-11-29).  Dropping them here is what keeps the score meaningful.
+        if tile != hero_tile and depth.get(tile, 1 << 30) >= (1 << 30):
+            continue
         shroud_contact = 0
         for neighbour in neighbours8(tile):
             if neighbour not in region:
@@ -252,14 +259,20 @@ def frontier_candidates(region: dict, hero_tile, target,
             'depth': depth.get(tile, 1 << 30),
             'shroud_contact': shroud_contact,
             'turns': region[tile].get('turns'),
+            # VCMI AI 的打分（AI/Nullkiller2/Helpers/ExplorationHelper.cpp:162）：
+            #     value = tilesDiscovered * tilesDiscovered / movementCost
+            # 我们拿不到 sightRadius，就用 8 邻接里未探明的格数当 tilesDiscovered，
+            # 用 BFS 深度当移动力代价。平方是因为「一次揭开一大片」比「多走两格」值钱得多。
+            'reveal_score': (shroud_contact + 1) ** 2 / max(1, depth.get(tile, 1 << 30)),
         })
-    # Same-turn tiles first: a multi-turn destination only walks the first leg, so a greedy
-    # order that prefers "closer to the target" over "arrives this turn" would burn moves.
-    # distance is the primary key (the player's "prioritise the target direction"), BFS depth
-    # breaks ties toward cheaper steps, then the strongest shroud contact.
+    # 同回合能到的先（多回合目标只走第一段，先用「更近目标」排序会白烧移动力）。
+    # 之后的主键换成 AI 的式子：**能揭开多少，比朝哪个方向更值钱**。
+    # 这一条是血换来的 —— 旧版把 distance 当主键，贴着目标方向摸，摸到就收工，
+    # 结果地下一大片从没看过（skill 里 D42 那条：宝箱/黄金/矿石×2/水银/宝石×2/守护神之盾/礼仪之戒）。
+    # distance 降到第三位，只在「揭开量相同」时当方向提示。
     candidates.sort(key=lambda cand: (cand['turns'] not in (None, 0),
-                                      cand['distance'], cand['depth'],
-                                      -cand['shroud_contact'], cand['tile']))
+                                      -cand['reveal_score'], cand['depth'],
+                                      cand['distance'], cand['tile']))
     return candidates
 
 
