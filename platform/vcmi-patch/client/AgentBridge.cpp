@@ -33,6 +33,9 @@
 #include "windows/GUIClasses.h"
 #include "windows/InfoWindows.h"
 #include "windows/CPuzzleWindow.h"
+// The hero-meeting window: while it is open its CGarrisonDialogQuery is what makes a cross-hero
+// artifact move legal (CGameHandler::isAllowedExchange).
+#include "windows/CExchangeWindow.h"
 #include "lobby/CLobbyScreen.h"
 #include "mainmenu/CMainMenu.h"
 #include "battle/BattleInterface.h"
@@ -2083,15 +2086,18 @@ void doMoveArtifact(std::istringstream & in)
 	const CGHeroInstance * dstHero = heroes[dstIdx];
 	if (srcHero->id != dstHero->id)
 	{
-		// CGameHandler::moveArtifact refuses any cross-holder move unless isAllowedExchange() finds
-		// an open CGarrisonDialogQuery between the two holders (CGameHandler.cpp:2843 / :3671) --
-		// i.e. the player has the exchange window open (or one side is the town the other is
-		// visiting).  The bridge does not open that dialog, so a cross-hero move is always refused
-		// server-side with "That heroes cannot make any exchange!" while the client-side call still
-		// reports success.  Say so here instead of pretending the artifact moved.
-		appendResult("ERR cross_hero_needs_exchange_dialog (server requires an open exchange window "
-			"between two heroes; use a town (visiting hero <-> garrison) or move troops instead)");
-		return;
+		// CGameHandler::moveArtifact asks isAllowedExchange() first (CGameHandler.cpp:2843), and that
+		// only accepts holders with an open CGarrisonDialogQuery (:3671) -- the hero-meeting window
+		// CExchangeWindow, which the game itself opens when one hero steps onto another.  So a
+		// cross-hero move works exactly while that window is on screen; refuse readably otherwise
+		// instead of letting the server answer "That heroes cannot make any exchange!" while the
+		// client-side call already reported success.
+		if (ENGINE->windows().findWindows<CExchangeWindow>().empty())
+		{
+			appendResult("ERR heroes_not_meeting (cross-hero artifact moves need the hero-meeting "
+				"window: move one hero onto the other first, then close it afterwards)");
+			return;
+		}
 	}
 	const ArtifactPosition from(srcSlot);
 	const ArtifactPosition to(dstSlot);

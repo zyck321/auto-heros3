@@ -330,10 +330,11 @@ def test_move_artifact() -> None:
     ArtifactPosition: 0..18 worn, 19+ backpack (EntityIdentifiers.h:756-761).
     Live: 豺狼人连枷 worn slot 3 -> backpack 19 -> back to slot 3.
 
-    A cross-hero move is refused server-side unless isAllowedExchange() finds an open
-    CGarrisonDialogQuery between the two holders (CGameHandler.cpp:2843, :3671) -- live it answered
-    "That heroes cannot make any exchange!" while the client call still reported success.  The
-    bridge now refuses it up front instead of claiming the artifact moved.
+    A cross-hero move is legal exactly while the hero-meeting window (CExchangeWindow, whose
+    CGarrisonDialogQuery is what isAllowedExchange() looks for) is on screen.  The game opens it by
+    itself when one hero steps onto another.  Live, with that window open:
+    魔法书 黛瑞丝 s17 -> 艾得力克 backpack s19; after close_top the same move is refused with
+    ERR heroes_not_meeting instead of the server's "That heroes cannot make any exchange!".
     """
     bridge = _bridge_source()
     from auto_heros3.domain.action_specs import ACTION_SPECS
@@ -342,8 +343,8 @@ def test_move_artifact() -> None:
           ACTION_SPECS.get('move_artifact') == ('move_artifact',
                                                ('src_hero', 'src_pos', 'dst_hero', 'dst_pos')),
           str(ACTION_SPECS.get('move_artifact')))
-    check('move_artifact: refuses cross-hero readably',
-          'ERR cross_hero_needs_exchange_dialog' in bridge)
+    check('move_artifact: cross-hero gated on the meeting window',
+          'CExchangeWindow' in bridge and 'ERR heroes_not_meeting' in bridge)
     check('move_artifact: reports an empty source slot', 'ERR empty_source' in bridge)
 
 
