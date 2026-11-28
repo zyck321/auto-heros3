@@ -263,6 +263,22 @@ def test_recruit_refuses_when_the_army_is_full() -> None:
           'mergesIntoExisting' in bridge)
 
 
+def test_recruit_clamps_to_available() -> None:
+    """An oversized recruit is clamped and the shortfall is reported, not swallowed.
+
+    CGameHandler clamps an oversized CBuyArmy silently (live: amount=200 -> 10 bought) which leaves
+    the caller believing it got 200.  doRecruit now clamps to the dwelling's available count and
+    says both numbers: `amount=15 requested=200 available=15`.  Buying out a level reports
+    ERR recruit_none_available instead of opening a window that cannot sell anything.
+    """
+    bridge = _bridge_source()
+    check('recruit: clamps to the dwelling count', 'requestedAmount' in bridge)
+    check('recruit: reports requested/available', 'requested=" + std::to_string(requestedAmount)' in bridge
+          or '" available=" + std::to_string(available)' in bridge)
+    check('recruit: empty dwelling is a readable refusal',
+          'ERR recruit_none_available' in bridge)
+
+
 def main() -> int:
     sys.path.insert(0, str(ROOT / 'src'))
     test_bridge_ops_are_registered()
@@ -273,6 +289,7 @@ def main() -> int:
     test_build_checks_building_mode()
     test_recruit_reports_its_destination()
     test_recruit_refuses_when_the_army_is_full()
+    test_recruit_clamps_to_available()
     test_bridge_line_for_new_actions()
     test_handover_wiring()
     test_guarded_wiring()

@@ -1745,6 +1745,7 @@ struct PendingRecruitStep
 	CreatureID creature = CreatureID::NONE;
 	int zeroLevel = -1;
 	int amount = 0;
+	int requested = 0;             // what the caller asked for (for reporting a clamp)
 	std::string dest = "town";      // "town" (garrison) or "hero" (visiting hero's army)
 };
 
@@ -1776,7 +1777,7 @@ void flushPendingRecruit()
 		appendResultSeq(step.cmdSeq,
 			"OK recruit_ui_bought town=" + std::to_string(step.townIdx) + " creature="
 			+ std::to_string(step.creature.getNum()) + " amount=" + std::to_string(bought)
-			+ " requested=" + std::to_string(step.amount) + " dest=" + step.dest);
+			+ " requested=" + std::to_string(step.requested) + " dest=" + step.dest);
 		return;
 	}
 	if (bought < 0)
@@ -2131,6 +2132,20 @@ void doRecruit(std::istringstream & in)
 	}
 	const int zeroLevel = level - 1;
 
+	// Clamp to what the dwelling actually has.  CGameHandler clamps an oversized CBuyArmy
+	// silently -- live: amount=200 turned into 10 bought -- which leaves the caller believing it
+	// got 200.  Clamp here and report both numbers so the shortfall is visible instead of implicit.
+	const int available = town->creatures[zeroLevel].first;
+	const int requestedAmount = amount;
+	if (available >= 0 && amount > available)
+		amount = available;
+	if (amount <= 0)
+	{
+		appendResult("ERR recruit_none_available town=" + std::to_string(townIdx)
+			+ " level=" + std::to_string(level) + " available=" + std::to_string(available));
+		return;
+	}
+
 	// The recruitment window and CBuyArmy take their destination implicitly: the garrisoned
 	// hero's army if a hero is visiting, otherwise the town garrison.  Report which one is used
 	// instead of leaving the caller to guess.
@@ -2170,7 +2185,8 @@ void doRecruit(std::istringstream & in)
 		// GUI busy (dialog/battle on top): keep the packet-only fallback, same destination.
 		cb->recruitCreatures(town, dst, creature, amount, zeroLevel);
 		appendResult("OK recruit town=" + std::to_string(townIdx) + " creature=" + std::to_string(creature.getNum())
-			+ " amount=" + std::to_string(amount) + " dest=" + dest + " ui=0");
+			+ " amount=" + std::to_string(amount) + " requested=" + std::to_string(requestedAmount)
+			+ " available=" + std::to_string(available) + " dest=" + dest + " ui=0");
 		return;
 	}
 
@@ -2193,9 +2209,12 @@ void doRecruit(std::istringstream & in)
 	pendingRecruit.creature = creature;
 	pendingRecruit.zeroLevel = zeroLevel;
 	pendingRecruit.amount = amount;
+	pendingRecruit.requested = requestedAmount;
 	pendingRecruit.dest = dest;
 	appendResult("OK recruit_ui_open town=" + std::to_string(townIdx) + " creature="
 		+ std::to_string(creature.getNum()) + " amount=" + std::to_string(amount)
+		+ " requested=" + std::to_string(requestedAmount)
+		+ " available=" + std::to_string(available)
 		+ " dest=" + dest + " dialog_frames=" + std::to_string(RECRUIT_DIALOG_FRAMES));
 }
 
