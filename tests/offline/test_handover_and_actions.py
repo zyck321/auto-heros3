@@ -167,17 +167,28 @@ def test_learn_skill_is_the_university_route() -> None:
     A marketplace trade is (townID, mode, sell, buy, amount, nullptr); the university is
     (objID, RESOURCE_SKILL, GOLD, skill, 1, hero) -- the last argument matters because the skill is
     learned by that specific hero (client/windows/GUIClasses.cpp:1194, CUniversityWindow::makeDeal).
+
+    Both shapes exist: a map object (Obj::UNIVERSITY) and a TOWN BUILDING (Conflux's 魔法学院,
+    marketModes includes RESOURCE_SKILL).  Skill ids are NOT 0..8 -- the engine reports
+    14 火系 / 15 气系 / 16 水系 / 17 土系, and a wrong id comes back as 'That skill is
+    unavailable!', which looks like a broken feature.  Hence skill_offers.
     """
     bridge = _bridge_source()
     check('learn_skill: registered in the action table',
           'learn_skill' in __import__('auto_heros3.domain.action_specs', fromlist=['ACTION_SPECS'])
           .ACTION_SPECS)
     check('learn_skill: uses RESOURCE_SKILL mode', 'EMarketMode::RESOURCE_SKILL' in bridge)
-    check('learn_skill: trades on the university object',
-          'cb->getMarket(university->id)' in bridge)
     check('learn_skill: passes the hero to trade', 'SecondarySkill(skillId), 1, hero' in bridge)
-    for reason in ('ERR no_university_visible', 'ERR no_market_at_university',
-                   'ERR university_mode_unsupported', 'ERR bad_skill_id'):
+    # Both market shapes.
+    check('learn_skill: tries the map university', 'obj->ID == Obj::UNIVERSITY' in bridge)
+    check('learn_skill: falls back to a town building',
+          'getMarket(t->id)' in bridge and 'getVisitingHero()' in bridge)
+    # The offer list, so callers never guess skill ids again.
+    check('learn_skill: exports skill_offers',
+          "\\\"skill_offers\\\"" in bridge or '"skill_offers"' in bridge)
+    check('learn_skill: offer ids come from the engine',
+          'availableItemsIds(EMarketMode::RESOURCE_SKILL)' in bridge)
+    for reason in ('ERR no_university_visible', 'ERR bad_skill_id'):
         check(f'learn_skill: refuses with {reason}', reason in bridge)
 
 
