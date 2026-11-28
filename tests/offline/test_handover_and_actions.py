@@ -74,11 +74,36 @@ def test_new_actions_have_specs() -> None:
         'open_town': ('open_town', ('town',)),
         'close_top': ('close_top', ()),
         'close_window_safe': ('close_window_safe', ()),
+        'castle_gate': ('castle_gate', ('town', 'dest')),
         'battle_click': ('battle_click', ('x', 'y')),
     }
     for action, spec in expected.items():
         check(f'actions: {action} maps to {spec[0]}', ACTION_SPECS.get(action) == spec,
               str(ACTION_SPECS.get(action)))
+
+
+def test_castle_gate_is_the_player_route() -> None:
+    """Castle Gate must go through CCallback::teleportHero, NOT through pathfinding.
+
+    The pathfinder never uses castle gates: PathfinderOptions::useCastleGate is false by default
+    and is never set true anywhere in the VCMI tree, so a `move_hero` to a far town cannot reach
+    it that way.  The player's route is town screen -> gate -> pick town -> CastleTeleportHero
+    (CCastleInterface::castleTeleport -> CCallback::teleportHero).  If someone "fixes" this by
+    flipping useCastleGate instead, heroes would start walking through gates the UI never offered
+    -- exactly the kind of hidden shortcut the whole project avoids.
+    """
+    bridge = _bridge_source()
+    check('castle_gate: uses teleportHero', 'cb->teleportHero(' in bridge)
+    # Only real code lines count: our own comment mentions useCastleGate by name to explain why we
+    # do not touch it, so a naive substring search would flag the comment as a violation.
+    code_lines = [ln for ln in bridge.splitlines()
+                  if not ln.lstrip().startswith(('//', '*', '/*'))]
+    code = '\n'.join(code_lines)
+    check('castle_gate: never flips useCastleGate', 'useCastleGate' not in code)
+    for reason in ('ERR same_town', 'ERR no_visiting_hero', 'ERR no_castle_gate_here',
+                   'ERR no_castle_gate_there', 'ERR faction_mismatch',
+                   'ERR destination_town_occupied'):
+        check(f'castle_gate: refuses with {reason}', reason in bridge)
 
 
 def test_bridge_line_for_new_actions() -> None:
@@ -140,6 +165,7 @@ def main() -> int:
     sys.path.insert(0, str(ROOT / 'src'))
     test_bridge_ops_are_registered()
     test_new_actions_have_specs()
+    test_castle_gate_is_the_player_route()
     test_bridge_line_for_new_actions()
     test_handover_wiring()
     test_guarded_wiring()

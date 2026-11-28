@@ -1810,6 +1810,71 @@ void doBuyArtifact(std::istringstream & in)
 		+ " aid=" + std::to_string(aid));
 }
 
+void doCastleGate(std::istringstream & in)
+{
+	// Inferno's Castle Gate: the player opens a town, clicks the gate and picks another owned
+	// town; the engine then sends CastleTeleportHero (CCallback::teleportHero,
+	// lib/callback/CCallback.cpp:24 with the same `pack` that CCastleInterface::castleTeleport
+	// builds).  Note that the PATHFINDER never uses castle gates -- PathfinderOptions::useCastleGate
+	// defaults to false and is never set true anywhere in the tree, so move_hero cannot reach a
+	// town that way.  This action is the player's route, not a shortcut:
+	//   castle_gate <townIdx> <destTownIdx>
+	// Pre-conditions copied from CCastleBuildings::enterCastleGate so a bad call is refused with a
+	// readable reason instead of a silent server-side reject.
+	int townIdx = -1, destIdx = -1;
+	in >> townIdx >> destIdx;
+	auto cb = localCallback();
+	if (!cb)
+	{
+		appendResult("ERR no_game");
+		return;
+	}
+	auto towns = cb->getTownsInfo(false);          // own towns only
+	if (townIdx < 0 || townIdx >= static_cast<int>(towns.size())
+		|| destIdx < 0 || destIdx >= static_cast<int>(towns.size()))
+	{
+		appendResult("ERR bad_town_index");
+		return;
+	}
+	const CGTownInstance * from = towns[townIdx];
+	const CGTownInstance * dest = towns[destIdx];
+	if (from->id == dest->id)
+	{
+		appendResult("ERR same_town");
+		return;
+	}
+	const CGHeroInstance * hero = from->getVisitingHero();
+	if (!hero)
+	{
+		appendResult("ERR no_visiting_hero (only a hero standing in the town can use the gate)");
+		return;
+	}
+	if (!from->hasBuilt(BuildingSubID::CASTLE_GATE))
+	{
+		appendResult("ERR no_castle_gate_here");
+		return;
+	}
+	if (!dest->hasBuilt(BuildingSubID::CASTLE_GATE))
+	{
+		appendResult("ERR no_castle_gate_there");
+		return;
+	}
+	if (from->getFactionID() != dest->getFactionID())
+	{
+		appendResult("ERR faction_mismatch");
+		return;
+	}
+	if (dest->getVisitingHero())
+	{
+		appendResult("ERR destination_town_occupied");
+		return;
+	}
+	cb->teleportHero(hero, dest);
+	appendResult("OK castle_gate from=" + std::to_string(townIdx) + " name="
+		+ from->getNameTranslated() + " to=" + std::to_string(destIdx) + " name="
+		+ dest->getNameTranslated());
+}
+
 void doBuild(std::istringstream & in)
 {
 	int townIdx = -1, building = -1;
@@ -3597,6 +3662,7 @@ void executeCommandLine(const std::string & line)
 	else if (op == "end_turn") doEndTurn();
 	else if (op == "build") doBuild(in);
 	else if (op == "buy") doBuyArtifact(in);
+	else if (op == "castle_gate") doCastleGate(in);
 	else if (op == "recruit") doRecruit(in);
 	else if (op == "swap_stacks") doSwapStacks(in);
 	else if (op == "split") doSplit(in);
