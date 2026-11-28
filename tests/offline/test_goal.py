@@ -127,12 +127,48 @@ def test_unreachable_when_nothing_safe() -> None:
           all(not r['safe'] for r in rows), str([(r['type'], r['safe']) for r in rows]))
 
 
+def test_candidates_ignore_our_own_towns_and_pick_the_able_hero() -> None:
+    """Own towns/mines are not goals, and distances come from the hero that can actually move.
+
+    Live on the test map: every town belongs to us, and the first version recommended "walk 1 step
+    to your own town, value 5000" for all ten of them.  It also measured everything from
+    heroes[0], which recommended a 3-step pickup to a hero who was 11 tiles away while another
+    hero stood 3 tiles off.
+    """
+    g = _load()
+    st = {
+        'player': 0,
+        'heroes': [
+            {'tile': [5, 5, 0], 'movement': 100, 'army': [{'creature_name': '小恶魔', 'count': 1}],
+             'primary': {'attack': 0, 'defence': 0}},
+            {'tile': [20, 20, 0], 'movement': 1000, 'army': [{'creature_name': '小恶魔', 'count': 1}],
+             'primary': {'attack': 0, 'defence': 0}},
+        ],
+        'objects': [
+            {'type': 'town', 'name': '自己的城', 'kind': 'town', 'owner': 0, 'visitable': [8, 8, 0]},
+            {'type': 'mine', 'name': '自己的矿', 'kind': 'mine', 'owner': 0, 'visitable': [6, 6, 0]},
+            {'type': 'town', 'name': '敌人的城', 'kind': 'town', 'owner': 1, 'visitable': [30, 30, 0]},
+            {'type': 'artifact', 'name': '宝物', 'kind': 'object', 'visitable': [22, 20, 0]},
+        ],
+    }
+    rows, _, _ = g.candidates(st)
+    names = {r['name'] for r in rows}
+    check('candidates: own town is not a target', '自己的城' not in names, str(names))
+    check('candidates: own mine is not a target', '自己的矿' not in names, str(names))
+    check('candidates: an enemy town still is', '敌人的城' in names, str(names))
+    art = [r for r in rows if r['name'] == '宝物'][0]
+    # From the 1000-movement hero at (20,20) the artifact is 2 steps away, not 15.
+    check('candidates: distance uses the hero with the most movement', art['dist'] == 2,
+          f"dist={art['dist']}")
+
+
 def main() -> int:
     test_enemy_strength_uses_upper_bound()
     test_guard_strength_from_engine_data()
     test_guarded_tiles_are_the_3x3_ring()
     test_candidates_order_and_safety()
     test_unreachable_when_nothing_safe()
+    test_candidates_ignore_our_own_towns_and_pick_the_able_hero()
     failed = [name for name, ok, _ in RESULTS if not ok]
     print(f'\n{len(RESULTS) - len(failed)}/{len(RESULTS)} checks passed')
     if failed:
