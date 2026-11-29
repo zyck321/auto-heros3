@@ -6555,6 +6555,296 @@ def town_info(town: int = 0) -> dict:
     return data
 
 
+def _day_plan(town: int, hero: int) -> dict:
+    """The day's OPTIONS, no actions: what can be built, what may be worth walking to.
+
+    He asked (11-30 00:2x) that building and walking interrupt so the decision stays his:
+    walking into a monster stack was exactly what killed the hero, because the old play_day
+    picked targets by distance alone.
+    """
+    st, err = _state_or_error()
+    if err or not st:
+        return {'ok': False, 'error': err or 'no readable state'}
+    plan = {'ok': True, 'mode': 'plan', 'day': (st.get('date') or {}).get('day'),
+            'gold': (st.get('resources') or {}).get('gold'), 'build': [], 'walk': [],
+            'note': '选好 build_id 和 targets，再用 mode=run 执行'}
+    info = town_info(town)
+    info = info if isinstance(info, dict) else json.loads(info)
+    for bid, bname in zip(info.get('buildable_now') or [],
+                          info.get('buildable_now_names') or []):
+        cost = next((b.get('cost_total') for b in (info.get('buildings') or [])
+                     if b.get('id') == bid), None)
+        plan['build'].append({'id': bid, 'name': bname, 'cost_total': cost})
+    heroes = st.get('heroes') or []
+    if hero < len(heroes):
+        here = list(heroes[hero].get('tile') or [0, 0, 0])
+        visited = set(_load_visited().keys())
+        cands = []
+        for obj in st.get('objects') or []:
+            kind = str(obj.get('kind') or '')
+            # monsters are NOT offered: walking onto a creature tile means fighting it,
+            # and that is a decision, not a target (live 11-30 00:2x: it killed the hero)
+            if kind in ('hero', 'town', 'creature'):
+                continue
+            if str(obj.get('id')) in visited:
+                continue
+            tile = obj.get('tile') or obj.get('pos') or []
+            if len(tile) < 2:
+                continue
+            dist = abs(int(tile[0]) - int(here[0])) + abs(int(tile[1]) - int(here[1]))
+            cands.append({'name': obj.get('name'), 'type': obj.get('type'),
+                          'id': obj.get('id'), 'tile': [int(tile[0]), int(tile[1]),
+                                                        int(tile[2]) if len(tile) > 2 else 0],
+                          'dist': dist, 'monster_here': False})
+        cands.sort(key=lambda c: c['dist'])
+        plan['walk'] = cands[:6]
+        plan['hero'] = {'name': heroes[hero].get('name'), 'tile': here,
+                        'movement': heroes[hero].get('movement')}
+    return plan
+
+
+def _day_run(town: int, hero: int, build_id: int | None, targets: list | None,
+             max_moves: int, time_budget_s: float, end_turn: bool,
+             log_path: str | None) -> dict:
+    """Execute the choices: build one, buy troops, walk only the given targets, end the turn."""
+    started = time.time()
+    st, err = _state_or_error()
+    if err or not st:
+        return {'ok': False, 'error': err or 'no readable state'}
+    day = (st.get('date') or {}).get('day')
+    out = {'ok': True, 'mode': 'run', 'day': day, 'built': None, 'bought': None,
+           'moves': [], 'stop': None, 'end_turn': None}
+    if build_id is not None:
+        res = game_act('build', {'town': town, 'id': int(build_id)})
+        out['built'] = {'id': build_id, 'status': res.get('status')}
+        if res.get('status') == 'interrupted_query':
+            out.update({'ok': False, 'status': 'interrupted_query', 'query': res.get('query')})
+            return out
+    bought = gather_army(town, hero)
+    bought = bought if isinstance(bought, dict) else json.loads(bought)
+    out['bought'] = bought.get('bought_total')
+    st = state = _state_or_error()[0]
+    if (state.get('query') or {}).get('id'):
+        return {'ok': False, 'status': 'interrupted_query', 'query': state['query'],
+                'day': day, 'note': out, 'hint': '招兵弹框了，答完再用 mode=run'}
+    queue = list(targets or [])
+    steps = 0
+    while queue and steps < max_moves and time.time() - started < time_budget_s:
+        tgt = queue.pop(0)
+        x, y = int(tgt[0]), int(tgt[1])
+        z = int(tgt[2]) if len(tgt) > 2 else 0
+        res = game_act('move_hero', {'hero': hero, 'x': x, 'y': y, 'z': z})
+        steps += 1
+        out['moves'].append({'target': [x, y, z], 'status': res.get('status'),
+                             'line': str(res.get('bridge_line') or res.get('error') or '')[:90]})
+        if res.get('status') == 'interrupted_query':
+            out.update({'ok': False, 'status': 'interrupted_query', 'query': res.get('query')})
+            return out
+        st = _state_or_error()[0]
+        if (st.get('battle') or {}).get('active'):
+            out['stop'] = 'battle'
+            return out
+        if hero >= len(st.get('heroes') or []):
+            out['stop'] = 'no_hero'
+            return out
+        if int((st['heroes'][hero].get('movement') or 0)) <= 0:
+            out['stop'] = 'movement_spent'
+            break
+    if end_turn and not out['stop']:
+        res = game_act('end_turn', {})
+        out['end_turn'] = res.get('status')
+        if res.get('status') == 'interrupted_query':
+            out.update({'ok': False, 'status': 'interrupted_query', 'query': res.get('query')})
+            return out
+    st = _state_or_error()[0]
+    out['next_day'] = (st.get('date') or {}).get('day')
+    out['gold'] = (st.get('resources') or {}).get('gold')
+    path = log_path or r'D:\dsh\projects\heroes3\PLAY-LOG.md'
+    try:
+        with open(path, 'a', encoding='utf-8') as fh:
+            fh.write(f"| {day} | {out.get('gold')} | 招 {out.get('bought')} | "
+                     f"建 {(out.get('built') or {}).get('id')} | 走 {len(out['moves'])} 次 | "
+                     f"停 {out.get('stop')} | play_day run |\n")
+    except OSError:
+        pass
+    return out
+
+
+@mcp.tool()
+def play_day(mode: str = 'plan', town: int = 0, hero: int = 0,
+             build_id: int | None = None, targets: list | None = None,
+             max_moves: int = 24, time_budget_s: float = 300.0,
+             end_turn: bool = True, log_path: str | None = None) -> dict:
+    """Play ONE whole day in a single call: build, buy troops, spend the movement, end the turn, log.
+
+    Why: a day used to need 8-10 tool calls (build, recruit per level, transfer, move, move again,
+    turn around, end_turn, write the log), which is more calls than the day is worth.  This tool
+    bundles exactly the policy the user set - "one building per day + movement used up + one log
+    line" - and hands back anything that needs a human decision:
+
+      * a UI query opens  -> returns status=interrupted_query with the translated query
+      * a battle starts    -> returns status=battle with last_battle
+    Either way it STOPS without answering or fighting, so no decision is taken for the caller.
+
+    Movement targets, in order: visible enemy hero/town (skipped - not walking into a fight),
+    mine, resource, rewardable, anything else visible; visited objects are skipped.
+    """
+    import datetime
+    try:
+        if str(mode) == 'plan':
+            # 他要的：建城和走路都先停下问，plan 只摆选项，不动手
+            return _day_plan(town, hero)
+        return _day_run(town, hero, build_id, targets, max_moves, time_budget_s,
+                        end_turn, log_path)
+    except Exception as exc:              # noqa: BLE001 - the caller needs a readable error
+        return {'ok': False, 'error': f'play_day failed: {type(exc).__name__}: {exc}'}
+
+
+def _play_day_impl(town: int, hero: int, build_id: int | None, max_moves: int,
+                   time_budget_s: float, log_path: str | None) -> dict:
+    started = time.time()
+    note = {'day': None, 'built': None, 'bought': None, 'moves': [], 'battles': [],
+            'gold': None, 'movement_left': None, 'stop': None}
+
+    def state():
+        st, err = _state_or_error()
+        return st if not err else {}
+
+    st = state()
+    if not st:
+        return {'ok': False, 'error': 'no readable state'}
+    if str(st.get('status') or '').upper() not in ('INGAME', ''):
+        return {'ok': False, 'error': 'game_over', 'game_status': st.get('status')}
+    note['day'] = (st.get('date') or {}).get('day')
+
+    # 1) build one building
+    if build_id is None:
+        info = town_info(town)
+        info = info if isinstance(info, dict) else json.loads(info)
+        buildable = info.get('buildable_now') or []
+        build_id = buildable[0] if buildable else None
+        build_names = info.get('buildable_now_names') or []
+        build_name = build_names[0] if build_names else None
+    else:
+        build_name = str(build_id)
+    if build_id is not None:
+        res = game_act('build', {'town': town, 'id': build_id})
+        note['built'] = {'id': build_id, 'name': build_name, 'status': res.get('status')}
+        if res.get('status') == 'interrupted_query':
+            note['stop'] = 'query'
+            return {'ok': False, 'status': 'interrupted_query', 'query': res.get('query'),
+                    'day': note['day'], 'built': note['built'],
+                    'hint': '弹框了，答完再调 play_day'}
+    else:
+        note['built'] = 'nothing available'
+
+    # 2) troops
+    bought = gather_army(town, hero)
+    bought = bought if isinstance(bought, dict) else json.loads(bought)
+    note['bought'] = {'total': bought.get('bought_total'),
+                      'levels': [l for l in bought.get('levels') or [] if l.get('ok')]}
+    st = state()
+    if (st.get('query') or {}).get('id'):
+        return {'ok': False, 'status': 'interrupted_query', 'query': st['query'],
+                'day': note['day'], 'note': note, 'hint': '招兵弹框了，答完再调 play_day'}
+
+    # 3) spend the movement
+    stalled = 0
+    for _ in range(max_moves):
+        if time.time() - started > time_budget_s:
+            note['stop'] = 'time_budget'
+            break
+        st = state()
+        heroes = st.get('heroes') or []
+        if hero >= len(heroes):
+            note['stop'] = 'no_hero'
+            break
+        mov = int(heroes[hero].get('movement') or 0)
+        note['movement_left'] = mov
+        if mov <= 0:
+            break
+        if (st.get('battle') or {}).get('active'):
+            note['stop'] = 'battle'
+            note['battles'].append(st.get('last_battle'))
+            break
+        here = list(heroes[hero].get('tile') or [0, 0, 0])
+        targets = []
+        visited_ids = set(_load_visited().keys())
+        for obj in st.get('objects') or []:
+            kind = str(obj.get('kind') or '')
+            if kind in ('hero', 'town'):
+                continue                       # never walk into a hero/town on autopilot
+            # The ledger, not state.json: the engine object list never drops a visited windmill /
+            # star axis, and state carries no `visited` flag at all - so the old check was dead
+            # code and play_day walked to the same two buildings every day (live 11-30 00:2x).
+            if str(obj.get('id')) in visited_ids:
+                continue
+            tile = obj.get('tile') or obj.get('pos') or []
+            if len(tile) < 2:
+                continue
+            dist = abs(int(tile[0]) - int(here[0])) + abs(int(tile[1]) - int(here[1]))
+            targets.append((dist, str(obj.get('name') or ''), int(tile[0]), int(tile[1]), obj))
+        targets.sort()
+        moved = False
+        for dist, name, x, y, obj in targets[:3]:
+            res = game_act('move_hero', {'hero': hero, 'x': x, 'y': y, 'z': 0})
+            if res.get('status') == 'interrupted_query':
+                note['stop'] = 'query'
+                return {'ok': False, 'status': 'interrupted_query', 'query': res.get('query'),
+                        'day': note['day'], 'note': note,
+                        'hint': '弹框了，答完再调 play_day'}
+            line = str(res.get('bridge_line') or res.get('error') or '')
+            note['moves'].append({'to': name, 'status': res.get('status'), 'line': line[:90]})
+            if res.get('accepted'):
+                moved = True
+                try:
+                    ledger = _load_visited()
+                    ledger[str(obj.get('id'))] = {'day': note['day'], 'name': name,
+                                                  'type': obj.get('type'),
+                                                  'tile': [x, y, 0]}
+                    _visited_path().write_text(json.dumps(ledger, ensure_ascii=False),
+                                               encoding='utf-8')
+                except OSError:
+                    pass
+                break
+        if not moved:
+            stalled += 1
+            if stalled >= 2:
+                note['stop'] = 'no_progress'
+                break
+
+    # 4) end the turn
+    st = state()
+    note['gold'] = (st.get('resources') or {}).get('gold')
+    if not (st.get('query') or {}).get('id') and not (st.get('battle') or {}).get('active'):
+        res = game_act('end_turn', {})
+        note['end_turn'] = res.get('status')
+        if res.get('status') == 'interrupted_query':
+            note['stop'] = 'query'
+            return {'ok': False, 'status': 'interrupted_query', 'query': res.get('query'),
+                    'day': note['day'], 'note': note, 'hint': '过天时弹框了，答完再调 play_day'}
+    # 5) log one line
+    path = log_path or r'D:\dsh\projects\heroes3\PLAY-LOG.md'
+    try:
+        built = note['built']
+        built_text = (built.get('name') if isinstance(built, dict) else str(built))
+        bought = (note['bought'] or {}).get('total')
+        line = (f"| {note['day']} | {note.get('gold')} | 招 {bought} | 建 {built_text} | "
+                f"走路 {len(note['moves'])} 次，停因 {note.get('stop') or '移动力用尽'} | "
+                f"自动 play_day |\n")
+        with open(path, 'a', encoding='utf-8') as fh:
+            fh.write(line)
+        note['logged'] = True
+    except OSError as exc:
+        note['logged'] = f'log_failed: {exc}'
+
+    st = state()
+    note['next_day'] = (st.get('date') or {}).get('day')
+    note['movement_after'] = ((st.get('heroes') or [{}])[hero].get('movement')
+                              if st.get('heroes') else None)
+    return {'ok': True, 'day_done': note['day'], **note}
+
+
 @mcp.tool()
 def gather_army(town: int = 0, hero: int = 0) -> dict:
     """Buy every dwelling level of one town in a SINGLE call - the granularity the AI uses.
