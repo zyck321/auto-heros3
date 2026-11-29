@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -52,13 +53,15 @@ def test_level_up_options_are_readable() -> None:
 
 
 def test_interrupt_envelope_carries_the_action() -> None:
-    original = M._state_or_error
-    M._state_or_error = lambda: ({'query': CHEST}, None)  # type: ignore[assignment]
-    try:
-        envelope = M._query_interrupt('game_act', {'ok': True, 'status': 'submitted'},
-                                      {'args': {'hero': 0, 'x': 3, 'y': 4}, 'request_id': 'r1'})
-    finally:
-        M._state_or_error = original  # type: ignore[assignment]
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / 'state.json').write_text(json.dumps({'query': CHEST}), encoding='utf-8')
+        original = M._dir
+        M._dir = lambda: Path(tmp)  # type: ignore[assignment]
+        try:
+            envelope = M._query_interrupt('game_act', {'ok': True, 'status': 'submitted'},
+                                          {'args': {'hero': 0, 'x': 3, 'y': 4}, 'request_id': 'r1'})
+        finally:
+            M._dir = original  # type: ignore[assignment]
     check('interrupt: status is interrupted_query',
           (envelope or {}).get('status') == 'interrupted_query', str(envelope)[:120])
     check('interrupt: query translated', (envelope or {}).get('query', {}).get('id') == 195,
@@ -73,12 +76,14 @@ def test_interrupt_envelope_carries_the_action() -> None:
 
 
 def test_no_query_means_no_interrupt() -> None:
-    original = M._state_or_error
-    M._state_or_error = lambda: ({'query': None}, None)  # type: ignore[assignment]
-    try:
-        envelope = M._query_interrupt('game_act', {'ok': True, 'status': 'completed'}, {})
-    finally:
-        M._state_or_error = original  # type: ignore[assignment]
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / 'state.json').write_text(json.dumps({'query': None}), encoding='utf-8')
+        original = M._dir
+        M._dir = lambda: Path(tmp)  # type: ignore[assignment]
+        try:
+            envelope = M._query_interrupt('game_act', {'ok': True, 'status': 'completed'}, {})
+        finally:
+            M._dir = original  # type: ignore[assignment]
     check('no query: no envelope', envelope is None, str(envelope))
 
 

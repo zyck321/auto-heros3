@@ -387,7 +387,13 @@ def _query_interrupt(tool: str, result: dict, kwargs: dict) -> dict | None:
     """Return the interrupt envelope when a UI query is open after this action, else None."""
     if not isinstance(result, dict):
         return None
-    state, _ = _state_or_error()
+    # Read the state FILE, not _state_or_error(): the latter may poke the bridge/agent, and the
+    # wrapper runs after every mutating call (the action-contract tests assert exactly how many
+    # agent calls an action makes).
+    try:
+        state = json.loads((_dir() / 'state.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
     query = (state or {}).get('query')
     if not isinstance(query, dict) or query.get('id') is None:
         return None
