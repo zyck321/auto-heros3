@@ -633,6 +633,14 @@ class FogExplorer:
             # SECOND ordering layer -- must agree with frontier_candidates: distance is the
             # primary key (the target is a constraint), reveal_score only breaks ties among
             # equally distant tiles.
+            # AI 的 ExplorationHelper 先 scanSector（英雄周围 ±半径），周围揭完了才 scanMap 扫全图
+            # （ExplorationHelper.cpp:48 scanSector / :66 scanMap）。照它做：先只管身边的雾，
+            # 身边没有了才看全图。之前每次都在全图挑，才会出现「跨半张地图去揭一格」。
+            local_radius = max(12, int(getattr(self, 'radius', 12)))
+            local_pool = [cand for cand in pool
+                          if manhattan(cand['tile'], current) <= local_radius]
+            if local_pool:
+                pool = local_pool
             target_known = target_probe is not None and bool(target_probe.get('rev'))
             if target_known:
                 pool.sort(key=lambda cand: (cand['tile'] in recent,
