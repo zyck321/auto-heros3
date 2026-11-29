@@ -6556,6 +6556,49 @@ def town_info(town: int = 0) -> dict:
 
 
 @mcp.tool()
+def gather_army(town: int = 0, hero: int = 0) -> dict:
+    """Buy every dwelling level of one town in a SINGLE call - the granularity the AI uses.
+
+    AI reference: `AIGateway::recruitCreatures(dwelling, recruiter)` buys a dwelling's whole stock
+    into one chosen army, and `BuyArmy.cpp` does it per level; the engine merges same-creature
+    stacks itself.  The agent was instead doing recruit-per-level + transfer + hand-merging slots,
+    which produced slot swaps instead of merges (live 11-30 00:05).
+
+    Behaviour: levels 1..7 are tried in order against `town`; the bridge sends the recruits to the
+    town's visiting hero when one is standing there (recruit destination fix), otherwise the
+    garrison.  No slot juggling here - the engine owns it.  Per-level outcome is reported so an
+    empty dwelling is visible instead of silently skipped.
+    """
+    if isinstance(town, bool) or not isinstance(town, int) or not 0 <= town <= 15:
+        return {'ok': False, 'error': 'town must be an integer in 0..15'}
+    levels: list[dict] = []
+    total = 0
+    for level in range(1, 8):
+        result = game_act('recruit', {'town': town, 'level': level, 'amount': 999})
+        line = str(result.get('bridge_line') or result.get('error') or '')
+        entry = {'level': level, 'ok': bool(result.get('ok')), 'line': line[:120]}
+        if result.get('ok'):
+            match = re.search(r'amount=(\d+)', line)
+            count = int(match.group(1)) if match else 0
+            total += count
+            entry['bought'] = count
+            dest = re.search(r'dest=(\w+)', line)
+            if dest:
+                entry['dest'] = dest.group(1)
+        levels.append(entry)
+    try:
+        army = army_info('hero', hero)
+        army = army if isinstance(army, dict) else json.loads(army)
+    except Exception:                      # noqa: BLE001 - the buy already happened
+        army = {}
+    return {'ok': True, 'town': town, 'hero': hero, 'bought_total': total,
+            'levels': levels,
+            'hero_army': [{k: slot.get(k) for k in ('slot', 'creature', 'count', 'tier')}
+                          for slot in (army.get('slots') or [])],
+            'note': '兵落到城里来访英雄身上（若在城里），否则进城防；同兵种由引擎合并'}
+
+
+@mcp.tool()
 def army_info(owner: str = 'hero', index: int = 0) -> dict:
     """Read-only army dump with upgrade options (army_info.json).
 

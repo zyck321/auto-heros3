@@ -1845,8 +1845,13 @@ void doMoveHero(std::istringstream & in)
 		// inside a monster ring and does not stand on a stack, and gets closest to the target.
 		const int3 heroPos = hero->visitablePos();
 		const int3 sizes = cb->getMapSize();
+		// Only strictly closer tiles count.  Live 11-29 00:00 (day 2 of the Arrogance run): the
+		// direct route to (2,5) was blocked, the scan picked (2,8) - FARTHER from the target - and
+		// the hero walked away from the water wheel twice in a row.
+		const int curDist = std::abs(heroPos.x - visitableTarget.x)
+			+ std::abs(heroPos.y - visitableTarget.y);
 		int3 bestStep(-1, -1, -1);
-		int bestDist = 1 << 30;
+		int bestDist = curDist;
 		for (int sx = 0; sx < sizes.x; ++sx)
 		{
 			for (int sy = 0; sy < sizes.y; ++sy)
@@ -1890,9 +1895,10 @@ void doMoveHero(std::istringstream & in)
 				return;
 			}
 		}
-		// Nothing better than a single neighbouring step: take the closest legal one.
+		// Nothing better than a single neighbouring step: take the closest legal one, but still
+		// only if it is closer than where the hero stands (never walk away from the target).
 		int3 stepBest(-1, -1, -1);
-		int stepDist = 1 << 30;
+		int stepDist = curDist;
 		for (int dx = -1; dx <= 1; ++dx)
 		{
 			for (int dy = -1; dy <= 1; ++dy)
@@ -1982,6 +1988,25 @@ void doMoveHero(std::istringstream & in)
 	{
 		appendResult("ERR empty_path to " + visitableTarget.toString());
 		return;
+	}
+	// Never end a move FARTHER from the target than we started.  Live 11-29 00:08: hero (13,12)
+	// asked for (13,16) and the truncated path stopped at (16,12) - 7 tiles away instead of 4.
+	// A detour may legitimately go sideways, but its LAST tile must still be closer.
+	{
+		const int3 heroPos = hero->visitablePos();
+		const int3 landing = hero->convertToVisitablePos(anchorPath.back());
+		const int beforeDist = std::abs(heroPos.x - visitableTarget.x)
+			+ std::abs(heroPos.y - visitableTarget.y);
+		const int afterDist = std::abs(landing.x - visitableTarget.x)
+			+ std::abs(landing.y - visitableTarget.y);
+		if (afterDist >= beforeDist)
+		{
+			appendResult("ERR no_progress towards " + visitableTarget.toString()
+				+ " (path would end at " + landing.toString()
+				+ ", no closer than " + heroPos.toString()
+				+ "; pick another target)");
+			return;
+		}
 	}
 	cb->moveHero(hero, anchorPath, false);
 	appendResult("OK move_hero " + std::to_string(idx) + " target=" + visitableTarget.toString()
