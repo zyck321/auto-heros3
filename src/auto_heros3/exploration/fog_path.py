@@ -401,7 +401,7 @@ class FogExplorer:
                  radius: int = DEFAULT_RADIUS, max_radius: int = 12,
                  max_steps: int = DEFAULT_MAX_STEPS, log=None,
                  end_turn=None, max_turns: int = 0, answer_query=None,
-                 visited_store=None):
+                 visited_store=None, blocked_tiles=None):
         self.probe = probe
         self.move = move
         self.observe = observe
@@ -425,6 +425,12 @@ class FogExplorer:
         # walked (7,5)->(12,5)->(11,5) while the reachable region stayed at 144.
         # Optional `visited_store` is a JSON file path to persist it in.
         self.visited_store = visited_store
+        # Tiles that must never be chosen as a destination even when the probe calls them
+        # reachable: the caller passes the visible monster positions here.  `guardPos == tile`
+        # (the `mon` field) misses a stack that stands on a visitable offset, and stepping on such
+        # a tile starts a fight - which cost two heroes on 2026-11-29 (both BATTLE_END outcome=lost
+        # with their_losses=none).
+        self.blocked_tiles = set(blocked_tiles or ())
         self.visited: set = self._load_visited()
         self.revealed: set = set()
         self.stats = {'probes': 0, 'probe_tiles': 0, 'region_reachable': 0,
@@ -609,6 +615,7 @@ class FogExplorer:
 
 
             candidates = frontier_candidates(region, current, self.target, blocked=self.failed)
+            candidates = [cand for cand in candidates if cand['tile'] not in self.blocked_tiles]
             if not candidates:
                 # The local window is exhausted - widen to the whole level before concluding that
                 # the border is done.  Costs one expensive probe, only when the cheap one finds

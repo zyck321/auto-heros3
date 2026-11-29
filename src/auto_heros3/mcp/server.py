@@ -5580,7 +5580,12 @@ def explore_toward(hero: int, x: int, y: int, z: int = 0, max_steps: int = 8,
                               visited_store=_dir() / ('explored_visited_'
                                                       + str((_run_identity() or {}).get('run_id')
                                                             or 'default')
-                                                      + '_h' + str(hero) + '.json'))
+                                                      + '_h' + str(hero) + '.json'),
+                              # Never step on a visible monster: stepping on its tile starts a
+                              # fight we may not want (two heroes died that way on 2026-11-29).
+                              blocked_tiles={(int(o['tile'][0]), int(o['tile'][1]), int(o['tile'][2]))
+                                             for o in (_state_or_error()[0] or {}).get('objects') or []
+                                             if str(o.get('kind') or '') in ('creature', 'monster')})
     def persist_failure(exc: Exception, attempted_status: str) -> dict:
         # If begin_attempt failed before the bridge call, the newest attempt never left the
         # process; mark it not-sent so the recovery consumer does not treat it as submitted.
