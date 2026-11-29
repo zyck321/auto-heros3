@@ -1508,6 +1508,8 @@ std::string buildStateJson()
 	// there is no way to know what "winning" means on a given map.
 	if (const CMapHeader * header = cb->getMapHeader())
 	{
+		s += ",\"map\":{\"w\":" + std::to_string(cb->getMapSize().x)
+			+ ",\"h\":" + std::to_string(cb->getMapSize().y) + ",\"layers\":2}";
 		s += ",\"scenario\":{\"name\":" + q(header->name.toString()) + ",\"events\":[";
 		bool firstEvent = true;
 		for (const TriggeredEvent & event : header->triggeredEvents)
@@ -1579,8 +1581,20 @@ void doProbe(std::istringstream & in)
 	}
 	std::string out = "OK probe";
 	int x = -1, y = -1, z = 0;
+	const int3 mapSize = cb->getMapSize();
 	while (in >> x >> y >> z)
 	{
+		// Coordinates MUST be validated before touching the pathfinder: an out-of-range int3 made
+		// the client die with "Disaster happened / Attempt to read from 0x..." while a caller was
+		// only trying to find the map edge (live 2026-11-29).  Refuse per tile instead of crashing
+		// the whole session.
+		if (x < 0 || y < 0 || z < 0 || z > 1 || x >= mapSize.x || y >= mapSize.y)
+		{
+			appendResult("ERR bad_coords " + std::to_string(x) + " " + std::to_string(y) + " "
+				+ std::to_string(z) + " (map is " + std::to_string(mapSize.x) + "x"
+				+ std::to_string(mapSize.y) + ", z 0..1)");
+			return;
+		}
 		CGPath path;
 		const bool reachable = info->getPath(path, int3(x, y, z));
 		out += " " + std::to_string(x) + "," + std::to_string(y) + "," + std::to_string(z)

@@ -599,6 +599,49 @@ class FogExplorer:
                         'hint': 'needs another route: a boat, a teleport/subterranean gate, or a '
                                 'hero on the other side'}
 
+            # GREEDY STEERING FIRST: walk to the reachable tile that is closest to the target --
+            # the click a player makes on the way there.  The shroud-border walk below is only a
+            # fallback.  Without this a target lying beyond a fogged stretch sent the hero around
+            # the whole perimeter instead of straight at it (live: ten turns of walking while a
+            # plain greedy walk would have reached the town).
+            walkable_now = reachable_tiles(region)
+            walkable_now.add(tuple(current))
+            if current in region and not region[current].get('reachable'):
+                region[current]['reachable'] = True
+            hero_distance_now = manhattan(current, self.target)
+            depth_now = bfs_depth(tuple(current), walkable_now)
+            greedy = []
+            for tile in walkable_now:
+                if tile == tuple(current) or tile in self.failed:
+                    continue
+                if region.get(tile, {}).get('guarded'):
+                    continue
+                dist = manhattan(tile, self.target)
+                if dist >= hero_distance_now:
+                    continue
+                greedy.append((dist, depth_now.get(tile, 1 << 30), tile))
+            greedy.sort()
+            moved_greedy = None
+            for dist, _depth, tile in greedy[:4]:
+                result = self.move(tile)
+                self.stats['moves_sent'] += 1
+                trace.append({'step': len(trace), 'kind': 'greedy', 'from': current,
+                              'to': tile, 'distance': dist, 'move': result})
+                if move_accepted(result):
+                    moved_greedy = tile
+                    break
+                self.failed.add(tile)
+                fresh = self.observe()
+                if battle_active(fresh) or (isinstance(fresh, dict) and fresh.get('query')):
+                    break
+            if moved_greedy is not None:
+                moves += 1
+                recent = ([current] + recent)[:2]
+                self.visited.add(current)
+                self.visited.add(moved_greedy)
+                self._save_visited()
+                continue
+
             candidates = frontier_candidates(region, current, self.target, blocked=self.failed)
             self.stats['frontier_seen'] = len(candidates)
             # Never "step on" the tile the hero is already standing on: the sight ring is
