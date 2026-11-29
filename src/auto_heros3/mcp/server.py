@@ -3622,9 +3622,13 @@ def _verify_effect(action: str, args: dict, before: dict, after: dict) -> tuple[
                 return ('completed',
                         f'hero {hero_index} tile {previous[:3]}->{position[:3]}'
                         f'{f" (anchor {anchor})" if anchor else ""}')
+            # Name the three numbers explicitly instead of printing two that look contradictory
+            # (live 11-29 22:02: evidence showed "tile [6,8]" while the bridge line said
+            # advanced_to=(3 7), and the reader had to guess which one was the landing).
             return ('submitted',
-                    f'hero {hero_index} tile {position[:3]}, target {target[:3]} '
-                    f'(before {previous[:3]})')
+                    f'hero {hero_index} state_tile {position[:3]} (before {previous[:3]}), '
+                    f'target {target[:3]}; not arrived yet - the bridge_line advanced_to= is the '
+                    f'path end it chose (a truncated path to the last safe tile is normal)')
         if action in ('transfer', 'merge'):
             source_before = _container(before, args['src'], args['src_index'])
             source_after = _container(after, args['src'], args['src_index'])
@@ -5391,6 +5395,30 @@ def move_near(hero: int, x: int, y: int, z: int = 0, radius: int = 1) -> dict:
             'attempts': attempts}
 
 
+def _settle_hero(hero_index: int, before, timeout: float = 4.0,
+                 state_reader=None) -> tuple[dict, tuple | None]:
+    """Wait until the hero actually moved (or the world changed), without sleeping blindly.
+
+    Live 11-29 22:00: the first play_turn fired 28 moves in 0.1 s because nothing waited for the
+    previous one to land.  This polls the state and returns as soon as the hero's tile changes;
+    a battle or an open query also ends the wait (the caller must not send more moves then).
+    """
+    reader = state_reader or (lambda: _state_or_error()[0])
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        fresh = reader()
+        if fresh:
+            live = fresh.get('heroes') or []
+            if hero_index < len(live):
+                tile = live[hero_index].get('tile') or [0, 0, 0]
+                if (int(tile[0]), int(tile[1])) != (int(before[0]), int(before[1])):
+                    return fresh, tuple(int(v) for v in tile[:3])
+            if (fresh.get('battle') or {}).get('active') or fresh.get('query'):
+                return fresh, None
+        time.sleep(0.05)
+    return (reader() or {}), None
+
+
 @mcp.tool()
 @_serialized_mutation('play_turn')
 def play_turn(max_passes: int = 6, time_budget_s: float = 300.0,
@@ -5436,20 +5464,7 @@ def play_turn(max_passes: int = 6, time_budget_s: float = 300.0,
         return False
 
     def settle(hero_index, before, timeout=4.0):
-        """Wait until the hero actually moved (or the world changed), without sleeping blindly."""
-        end = time.time() + timeout
-        while time.time() < end:
-            fresh, _ = _state_or_error()
-            if fresh:
-                live = fresh.get('heroes') or []
-                if hero_index < len(live):
-                    tile = live[hero_index].get('tile') or [0, 0, 0]
-                    if (int(tile[0]), int(tile[1])) != (int(before[0]), int(before[1])):
-                        return fresh, tuple(int(v) for v in tile[:3])
-                if (fresh.get('battle') or {}).get('active') or fresh.get('query'):
-                    return fresh, None
-        fresh, _ = _state_or_error()
-        return fresh, None
+        return _settle_hero(hero_index, before, timeout)
 
     def pick_target(state, hero_index):
         heroes = state.get('heroes') or []
