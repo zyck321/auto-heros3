@@ -103,6 +103,9 @@ def _hero_brief(h: dict) -> dict:
              'army': sum(a['count'] for a in h['army']),
              'stacks': len(h['army']),
              **_optional_fields(h, _HERO_OBS_FIELDS)}
+    power = _army_power(h.get('army'))
+    if power is not None:
+        entry['power'] = power
     # T40/C11: canonical interaction tile (`tile`) from the bridge, compact form.
     tile = h.get('tile')
     if isinstance(tile, list) and tile:
@@ -153,6 +156,29 @@ def _town_digest(t: dict) -> dict:
     if isinstance(tile, list) and tile:
         entry['tile'] = list(tile)[:3]
     return entry
+
+
+def _army_power(army) -> int | None:
+    """Strength weighted by the engine's own AI value (count * CCreature::getAIValue).
+
+    Live 11-29 23:50: comparing raw counts made 38 tier-1 gremlins look stronger than 88 tier-6
+    units, and that misreading was blamed on quick combat for hours.  None when the state carries
+    no ai_value (older bridge) so callers can tell "unknown" from "zero".
+    """
+    total = 0
+    seen = False
+    for stack in army or []:
+        if not isinstance(stack, dict):
+            continue
+        value = stack.get('ai_value')
+        if value is None:
+            continue
+        try:
+            total += int(stack.get('count') or 0) * int(value)
+            seen = True
+        except (TypeError, ValueError):
+            continue
+    return total if seen else None
 
 
 def _town_brief(t: dict) -> dict:

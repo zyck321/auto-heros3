@@ -374,6 +374,12 @@ std::string heroJson(const CGHeroInstance * hero, int index)
 		s += ",\"creature\":" + std::to_string(creatureID.getNum());
 		s += ",\"creature_name\":" + q(creatureName(creatureID.getNum()));
 		s += ",\"count\":" + std::to_string(inst.getCount());
+		// engine AI value + faction tier, so callers can weight strength instead of counting units
+		if (const CCreature * creature = inst.getCreature())
+		{
+			s += ",\"ai_value\":" + std::to_string(creature->getAIValue());
+			s += ",\"tier\":" + std::to_string(creature->getLevel());
+		}
 		s += "}";
 	}
 	s += "]";
@@ -1028,6 +1034,15 @@ void doArmyInfo(std::istringstream & in)
 		s += "{\"slot\":" + std::to_string(slot.getNum());
 		s += ",\"creature\":" + std::to_string(stack.getCreatureID().getNum());
 		s += ",\"count\":" + std::to_string(stack.getCount());
+		// Strength per unit, from the engine's own AI valuation (CCreature::getAIValue), plus the
+		// faction tier.  Comparing raw COUNTS is what made 38 tier-1 gremlins look stronger than
+		// 88 tier-6 units (live 11-29 23:50); the weighting has to come from the engine, not a
+		// hand-written table that drifts with the creature config.
+		if (const CCreature * creature = stack.getCreature())
+		{
+			s += ",\"ai_value\":" + std::to_string(creature->getAIValue());
+			s += ",\"tier\":" + std::to_string(creature->getLevel());
+		}
 		s += ",\"upgradable\":" + std::string(hasUpgrades ? "true" : "false");
 		s += ",\"upgrades\":[";
 		bool firstUp = true;
