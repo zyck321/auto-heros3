@@ -397,6 +397,14 @@ def _describe_query(query: dict) -> dict:
         else:
             part['meaning'] = f'{_QUERY_KIND_TEXT.get(kind, kind)} {value if value is not None else ""}'.strip()
         described['options'].append(part)
+    # A yes_no dialog ("怪物四处逃散，是否追赶？") arrives with an EMPTY options list, so a
+    # caller that reads only `options` has nothing to answer with - the run sat on day 1 for six
+    # turns because of exactly that (live 11-29 23:51).  Synthesize the two choices.
+    if described['type'] == 'yes_no' and not described['options']:
+        described['options'] = [
+            {'index': 1, 'kind': 'YES', 'value': 1, 'meaning': '是'},
+            {'index': 0, 'kind': 'NO', 'value': 0, 'meaning': '否'},
+        ]
     if described['type'] == 'level_up':
         described['hint'] = 'answer(value=<option.index>) 选技能'
     elif described['type'] == 'select':

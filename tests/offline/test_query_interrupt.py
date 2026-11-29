@@ -100,12 +100,27 @@ def test_answer_is_exempt_and_wiring_exists() -> None:
           'no ledger line')
 
 
+
+def test_yes_no_gets_options() -> None:
+    """Live 11-29 23:51: yes_no arrived with options=[], the caller skipped it, day never advanced."""
+    query = {'id': 7, 'type': 'yes_no',
+             'text': '因为畏惧你的武力，高级精怪开始四处逃散，你是否要追赶它们？',
+             'can_cancel': True, 'options': []}
+    described = M._describe_query(query)
+    opts = described.get('options') or []
+    check('yes_no: synthesized two choices', len(opts) == 2, str(opts))
+    check('yes_no: 1 = 是', (opts[0]['index'], opts[0]['meaning']) == (1, '是'), str(opts[0]))
+    check('yes_no: 0 = 否', (opts[1]['index'], opts[1]['meaning']) == (0, '否'), str(opts[1]))
+    check('yes_no: hint tells the value', '1' in (described.get('hint') or '')
+          and '0' in (described.get('hint') or ''), str(described.get('hint')))
+
 def main() -> int:
     test_chest_options_are_readable()
     test_level_up_options_are_readable()
     test_interrupt_envelope_carries_the_action()
     test_no_query_means_no_interrupt()
     test_answer_is_exempt_and_wiring_exists()
+    test_yes_no_gets_options()
     failures = 0
     for name, ok, detail in RESULTS:
         print(('PASS ' if ok else 'FAIL ') + name + (f'  ({detail})' if detail else ''))
