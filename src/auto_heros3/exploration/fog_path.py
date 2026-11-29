@@ -402,7 +402,7 @@ class FogExplorer:
                  radius: int = DEFAULT_RADIUS, max_radius: int = 12,
                  max_steps: int = DEFAULT_MAX_STEPS, log=None,
                  end_turn=None, max_turns: int = 0, answer_query=None,
-                 visited_store=None, blocked_tiles=None):
+                 visited_store=None, blocked_tiles=None, sight_radius: int = 2):
         self.probe = probe
         self.move = move
         self.observe = observe
@@ -432,6 +432,9 @@ class FogExplorer:
         # a tile starts a fight - which cost two heroes on 2026-11-29 (both BATTLE_END outcome=lost
         # with their_losses=none).
         self.blocked_tiles = set(blocked_tiles or ())
+        # The AI counts newly revealed tiles inside the hero's own sight radius; keep it a field
+        # so a hero with a sight bonus stays correct.
+        self.sight_radius = max(1, int(sight_radius))
         self.visited: set = self._load_visited()
         self.revealed: set = set()
         self.stats = {'probes': 0, 'probe_tiles': 0, 'region_reachable': 0,
@@ -669,12 +672,35 @@ class FogExplorer:
                                             cand['distance'], -cand['reveal_score'],
                                             cand['depth'], cand['tile']))
             else:
-                # The target still lies in unexplored ground, so its reachability is unknown.
-                # Behave like the AI's ExplorationHelper: pick the tile that reveals most per step
-                # and stay local, instead of marching at a guessed direction (he asked for exactly
-                # this: "不知道目标是否可达时就像 AI 一样默认开图").
-                pool.sort(key=lambda cand: (cand['tile'] in recent, -cand['reveal_score'],
-                                            cand['depth'], cand['distance'], cand['tile']))
+                # Port of the AI's ExplorationHelper (Nullkiller2/Helpers/ExplorationHelper.cpp):
+                #     value = tilesDiscovered * tilesDiscovered / movementCost      (line 162)
+                #   candidates: currently visible, walkable tiles (scanTile / :140)
+                #   tilesDiscovered: hidden tiles inside the hero's sight radius when standing
+                #                    there (:186 howManyTilesWillBeDiscovered)
+                #   movementCost: the path's movement cost (:159, 0 means "skip")
+                # scanSector (a square around the hero, :48) runs first; the whole-map scan
+                # (:66) is the fallback.  Everything else (our old reveal_score) was a rough
+                # approximation of exactly this.
+                sight = max(1, int(getattr(self, 'sight_radius', 2)))
+                hidden = {tile for tile, data in region.items() if not data.get('rev')}
+
+                def ai_value(cand):
+                    tile = cand['tile']
+                    discovered = 0
+                    for dx in range(-sight, sight + 1):
+                        for dy in range(-sight, sight + 1):
+                            if (dx * dx + dy * dy) ** 0.5 - 0.5 >= sight:
+                                continue            # circular sight, as the AI counts it
+                            nb = (tile[0] + dx, tile[1] + dy, tile[2])
+                            if nb in hidden:
+                                discovered += 1
+                    cost = cand.get('cost')
+                    if not cost or cost <= 0:
+                        cost = max(1, int(cand.get('depth') or 1) * 100)
+                    return (discovered * discovered) / float(cost)
+
+                pool.sort(key=lambda cand: (cand['tile'] in recent, -ai_value(cand),
+                                            cand['depth'], cand['tile']))
 
             moved = None
             interrupted = False

@@ -412,7 +412,7 @@ def test_mcp_tool_source_guard() -> None:
     check('mcp: move_hero can advance one step without a full path',
           'advance_one_step=' in bridge_src, 'fallback missing')
     check('mcp: the step fallback never steps onto a stack',
-          'never step onto a stack by accident' in bridge_src, 'stack guard missing')    # A human clicks a far tile, the hero walks as far as the pathfinder allows, then clicks again.
+          ('never stop on a stack or inside its ring' in bridge_src or 'ring: passable, not a stopping point' in bridge_src), 'stack guard missing')    # A human clicks a far tile, the hero walks as far as the pathfinder allows, then clicks again.
     # Long routes past wandering monsters are refused by the pathfinder, so move_hero must fall back
     # to one legal step instead of answering "no_path" (demonstrated live by the user).
     bridge_src = (ROOT / 'platform' / 'vcmi-patch' / 'client' / 'AgentBridge.cpp').read_text(encoding='utf-8')
@@ -429,7 +429,7 @@ def test_mcp_tool_source_guard() -> None:
     check('bridge: move_hero can advance one step without a full path',
           'advance_one_step=' in bridge_src, 'step fallback missing')
     check('bridge: the step fallback never steps onto a stack',
-          'never step onto a stack by accident' in bridge_src, 'stack guard missing')
+          ('never stop on a stack or inside its ring' in bridge_src or 'ring: passable, not a stopping point' in bridge_src), 'stack guard missing')
     check('mcp: visited store is per run',
           'explored_visited_' in src and '_run_identity()' in src)
 

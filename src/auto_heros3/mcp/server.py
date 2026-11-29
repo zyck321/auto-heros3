@@ -5148,6 +5148,100 @@ def move_near(hero: int, x: int, y: int, z: int = 0, radius: int = 1) -> dict:
             'attempts': attempts}
 
 
+@mcp.tool()
+@_serialized_mutation('walk_to')
+def walk_to(hero: int, x: int, y: int, z: int = 0, max_turns: int = 6,
+            time_budget_s: float = 180.0) -> dict:
+    """Walk a hero to a tile with ONE call: a move_hero per step, end_turn when movement runs out.
+
+    This is the loop a human performs by hand - click the destination, let the hero walk as far as
+    the pathfinder allows, end the turn, click again - and it is what actually wins games: the map's
+    own AI does exactly this and reached the enemy town in ~14 days while per-tile tool calls were
+    still crawling.  Every step still goes through the ordinary single-action path (own ledger row,
+    own request_id), so nothing here bypasses the action gate.
+
+    Stops early on a battle, an open query, an unknown action, or when the hero stops making
+    progress; returns the route so the caller can see where it actually went.
+    """
+    if not all(isinstance(value, int) for value in (hero, x, y, z)):
+        return {'ok': False, 'error': 'hero/x/y/z must be integers', 'sent': False}
+    budget = max(5.0, min(float(time_budget_s or 180.0), 600.0))
+    turns_limit = max(0, min(int(max_turns), 30))
+    started = time.time()
+    attempts: list[dict] = []
+    turns = 0
+    stalled = 0
+    last_pos = None
+    while time.time() - started < budget:
+        state, state_error = _state_or_error()
+        if state is None:
+            return {'ok': False, 'status': 'no_state', 'error': state_error,
+                    'attempts': attempts, 'elapsed_s': round(time.time() - started, 1)}
+        battle = state.get('battle') or {}
+        if battle.get('active'):
+            return {'ok': False, 'status': 'battle', 'attempts': attempts,
+                    'hero_tile': last_pos,
+                    'hint': 'fight this battle (battle_actions/battle_attack), then walk again'}
+        query = state.get('query')
+        if isinstance(query, dict) and query.get('id') is not None:
+            return {'ok': False, 'status': 'query', 'query': query, 'attempts': attempts,
+                    'hint': 'answer the open query, then walk again'}
+        heroes = state.get('heroes') or []
+        if hero < 0 or hero >= len(heroes):
+            return {'ok': False, 'status': 'no_hero', 'error': f'no hero {hero}',
+                    'attempts': attempts}
+        current = heroes[hero].get('visitable') or heroes[hero].get('tile') or [0, 0, 0]
+        pos = (int(current[0]), int(current[1]), int(current[2]))
+        last_pos = list(pos)
+        if (pos[0], pos[1]) == (x, y):
+            return {'ok': True, 'status': 'arrived', 'hero_tile': list(pos),
+                    'turns': turns, 'attempts': attempts,
+                    'elapsed_s': round(time.time() - started, 1)}
+        if heroes[hero].get('movement', 0) <= 0:
+            if turns >= turns_limit:
+                return {'ok': False, 'status': 'need_turn', 'hero_tile': list(pos),
+                        'turns': turns, 'attempts': attempts,
+                        'hint': 'pass a larger max_turns to keep walking across days'}
+            result = game_act('end_turn', {}, thought='walk_to: 移动力耗尽，结束回合继续赶路')
+            attempts.append({'action': 'end_turn', 'status': result.get('status'),
+                             'action_id': result.get('action_id')})
+            if result.get('status') not in ('completed', 'submitted'):
+                return {'ok': False, 'status': result.get('status') or 'end_turn_failed',
+                        'hero_tile': list(pos), 'attempts': attempts,
+                        'error': str(result.get('error'))[:200]}
+            turns += 1
+            continue
+        result = game_act('move_hero', {'hero': hero, 'x': x, 'y': y, 'z': z},
+                          thought='walk_to: 朝目标格推进一格/一段')
+        attempts.append({'action': 'move_hero', 'status': result.get('status'),
+                         'action_id': result.get('action_id'),
+                         'evidence': str(result.get('evidence'))[:160],
+                         'bridge': str(result.get('bridge_line'))[:160]})
+        if result.get('status') == 'unknown':
+            return {'ok': False, 'status': 'unknown',
+                    'error': 'move outcome unknown; stop and reconcile before sending more',
+                    'action_id': result.get('action_id'), 'attempts': attempts}
+        if result.get('error') in ('request_pending', 'needs_reconciliation',
+                                   'unresolved_prior_action'):
+            return {'ok': False, 'status': 'blocked', 'error': result.get('error'),
+                    'attempts': attempts}
+        after, _ = _state_or_error()
+        if after:
+            heroes2 = after.get('heroes') or []
+            if hero < len(heroes2):
+                nxt = heroes2[hero].get('visitable') or heroes2[hero].get('tile')
+                if nxt and (int(nxt[0]), int(nxt[1])) == (pos[0], pos[1]):
+                    stalled += 1
+                else:
+                    stalled = 0
+        if stalled >= 3:
+            return {'ok': False, 'status': 'stuck', 'hero_tile': list(pos),
+                    'turns': turns, 'attempts': attempts,
+                    'hint': 'three moves changed nothing: the tile may be blocked; try a neighbour'}
+    return {'ok': False, 'status': 'timeout', 'hero_tile': last_pos, 'turns': turns,
+            'attempts': attempts, 'elapsed_s': round(time.time() - started, 1)}
+
+
 # ---------------------------------------------------------------- explore operation contract (B0.7)
 # The explorer is a long-running composite (probe + move + optional end_turn).  The old tool
 # only had step/turn budgets and could not be cancelled or given an overall wall-clock limit;

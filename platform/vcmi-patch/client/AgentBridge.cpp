@@ -1730,46 +1730,94 @@ void doMoveHero(std::istringstream & in)
 	CGPath path;
 	if (!pathsInfo->getPath(path, visitableTarget))
 	{
-		// A human does not click a far tile once - they click, the hero walks as far as the
-		// pathfinder allows, and they click again.  The pathfinder refuses long routes that would
-		// pass near wandering monsters (default PATHFINDER_IGNORE_GUARDS=false), yet a single step
-		// is always fine.  Live demonstration by the user: (45,30)->(46,31)->(47,32)->(48,32)->
-		// (49,32)->(50,32)->(51,32) one tile at a time, straight past two archangels.
-		// So when the full route is unavailable, take the one step that gets closest to the target.
+		// The full route is unknown (the target is still under the shroud, or the route needs a
+		// detour the cached pathfinder cannot express).  A human clicks again and again, and each
+		// click walks the hero AS FAR AS THE PATHFINDER ALLOWS - not one tile.  One tile per click
+		// is what made the agent crawl while the map's own AI won in 14 days.
+		// So: scan the precomputed path nodes, keep the tile that is reachable THIS TURN, is not
+		// inside a monster ring and does not stand on a stack, and gets closest to the target.
+		const int3 heroPos = hero->visitablePos();
+		const int3 sizes = cb->getMapSize();
 		int3 bestStep(-1, -1, -1);
 		int bestDist = 1 << 30;
+		for (int sx = 0; sx < sizes.x; ++sx)
+		{
+			for (int sy = 0; sy < sizes.y; ++sy)
+			{
+				const int3 pos(sx, sy, heroPos.z);
+				if (pos == heroPos)
+					continue;
+				const CGPathNode * node = pathsInfo->getPathInfo(pos);
+				if (!node || !node->theNodeBefore)
+					continue;                       // not reached by the pathfinder
+				if (node->turns != 0)
+					continue;                       // would need another day
+				const int3 gpHere = cb->getGuardingCreaturePosition(pos);
+				if (gpHere.isValid())
+					continue;                       // ring: passable, not a stopping point
+				const int dist = std::abs(sx - visitableTarget.x) + std::abs(sy - visitableTarget.y);
+				if (dist < bestDist)
+				{
+					bestDist = dist;
+					bestStep = pos;
+				}
+			}
+		}
+		CGPath advancePath;
+		if (bestStep.isValid() && pathsInfo->getPath(advancePath, bestStep))
+		{
+			std::vector<int3> advance;
+			for (auto it = advancePath.nodes.rbegin(); it != advancePath.nodes.rend(); ++it)
+			{
+				if (it->coord == heroPos)
+					continue;
+				advance.push_back(hero->convertFromVisitablePos(it->coord));
+			}
+			if (!advance.empty())
+			{
+				cb->moveHero(hero, advance, false);
+				appendResult("OK move_hero " + std::to_string(idx) + " target="
+					+ visitableTarget.toString() + " advanced_to=" + bestStep.toString()
+					+ " steps=" + std::to_string(advance.size()) + " full_path=0"
+					+ " movement_left=" + std::to_string(hero->movementPointsRemaining()));
+				return;
+			}
+		}
+		// Nothing better than a single neighbouring step: take the closest legal one.
+		int3 stepBest(-1, -1, -1);
+		int stepDist = 1 << 30;
 		for (int dx = -1; dx <= 1; ++dx)
 		{
 			for (int dy = -1; dy <= 1; ++dy)
 			{
 				if (dx == 0 && dy == 0)
 					continue;
-				const int3 step(hero->visitablePos().x + dx, hero->visitablePos().y + dy, hero->visitablePos().z);
+				const int3 step(heroPos.x + dx, heroPos.y + dy, heroPos.z);
 				if (!cb->isInTheMap(step))
 					continue;
 				const int3 gpStep = cb->getGuardingCreaturePosition(step);
-				if (gpStep.isValid() && gpStep == step)
-					continue; // never step onto a stack by accident
+				if (gpStep.isValid())
+					continue; // never stop on a stack or inside its ring
 				CGPath stepPath;
 				if (!pathsInfo->getPath(stepPath, step))
 					continue;
 				const int dist = std::abs(step.x - visitableTarget.x) + std::abs(step.y - visitableTarget.y);
-				if (dist < bestDist)
+				if (dist < stepDist)
 				{
-					bestDist = dist;
-					bestStep = step;
+					stepDist = dist;
+					stepBest = step;
 				}
 			}
 		}
-		if (!bestStep.isValid())
+		if (!stepBest.isValid())
 		{
 			appendResult("ERR no_path to " + visitableTarget.toString()
-				+ " (and no single step towards it is legal)");
+				+ " (no reachable tile gets closer to it)");
 			return;
 		}
-		cb->moveHero(hero, {hero->convertFromVisitablePos(bestStep)}, false);
+		cb->moveHero(hero, {hero->convertFromVisitablePos(stepBest)}, false);
 		appendResult("OK move_hero " + std::to_string(idx) + " target=" + visitableTarget.toString()
-			+ " advance_one_step=" + bestStep.toString() + " full_path=0"
+			+ " advance_one_step=" + stepBest.toString() + " full_path=0"
 			+ " movement_left=" + std::to_string(hero->movementPointsRemaining()));
 		return;
 	}
