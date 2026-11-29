@@ -2737,8 +2737,20 @@ def game_brief(hero: int | None = None, radius: int | None = None, limit: int = 
         # skip without re-walking (11-29 22:33).
         seen = visited_map.get(str(o.get('id')))
         if seen:
-            entry['visited'] = True
-            entry['visited_day'] = (seen or {}).get('day')
+            seen_day = (seen or {}).get('day')
+            otype_now = str(o.get('type') or (seen or {}).get('type') or '')
+            try:
+                age = int(s.get('day') or 0) - int(seen_day or 0)
+            except (TypeError, ValueError):
+                age = 0
+            if otype_now in _WEEKLY_RESET_TYPES and age >= 7:
+                # weekly reward is back: do not hide it behind a stale visited flag
+                entry['visited'] = False
+                entry['was_visited_day'] = seen_day
+                entry['visited_note'] = '上周去过，这周已经刷新，可以再去'
+            else:
+                entry['visited'] = True
+                entry['visited_day'] = seen_day
         out['objects'].append(entry)
     out['enemies'].sort(key=lambda e: e['dist'])
     out['enemies'] = out['enemies'][:8]
@@ -4246,6 +4258,12 @@ def game_action_status(action_id: str) -> dict:
     return {'ok': False, 'error': 'action not found', 'action_id': target}
 
 
+# Objects whose reward comes back every week.  The engine's own message for a windmill is
+# "下周再来吧", so marking it visited forever would make the agent skip a refreshed reward
+# (live 11-29 23:2x, day advance on the test map).
+_WEEKLY_RESET_TYPES = frozenset({'windmill', 'waterWheel', 'waterMill', 'sawmill'})
+
+
 def _visited_path() -> Path:
     run = str((_run_identity() or {}).get('run_id') or 'default')
     return _dir() / ('visited_objects_' + run + '.json')
@@ -4286,7 +4304,8 @@ def _note_visited(state: dict) -> dict:
         oid = str(obj.get('id'))
         if oid in visited:
             continue
-        visited[oid] = {'day': day, 'name': obj.get('name'), 'tile': list(key)}
+        visited[oid] = {'day': day, 'name': obj.get('name'), 'type': obj.get('type'),
+                        'tile': list(key)}
         changed = True
     if changed:
         try:

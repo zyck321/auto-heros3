@@ -70,10 +70,24 @@ def test_brief_marks_visited() -> None:
     check('wiring: objects carry visited', "entry['visited'] = True" in source, 'not marked')
 
 
+
+def test_weekly_objects_come_back() -> None:
+    """A windmill says "下周再来吧": after 7 days the visited flag must not hide it."""
+    source = (ROOT / 'src' / 'auto_heros3' / 'mcp' / 'server.py').read_text(encoding='utf-8')
+    check('weekly: types listed', "_WEEKLY_RESET_TYPES = frozenset({'windmill'" in source,
+          'no weekly set')
+    check('weekly: type recorded', "'type': obj.get('type')" in source, 'type not stored')
+    check('weekly: 7-day check present', 'age >= 7' in source, 'no age check')
+    check('weekly: stale flag explained', '上周去过，这周已经刷新，可以再去' in source,
+          'no explanation')
+    check('weekly: windmill and water wheel covered',
+          "'windmill'" in source and "'waterWheel'" in source, 'missing types')
+
 def main() -> int:
     test_marks_the_object_under_the_hero()
     test_no_hero_tile_is_safe()
     test_brief_marks_visited()
+    test_weekly_objects_come_back()
     failures = 0
     for name, ok, detail in RESULTS:
         print(('PASS ' if ok else 'FAIL ') + name + (f'  ({detail})' if detail else ''))
