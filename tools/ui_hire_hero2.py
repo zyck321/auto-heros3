@@ -92,7 +92,8 @@ def main():
         r = cmd(ag, f'move_hero 0 {target[0]} {target[1]} 0')
         print('move', target, '->', r)
         if r.startswith('OK'):
-            time.sleep(1.5)
+            for _ in range(3):
+                time.sleep(0.5)
             st = ag.state(10)
             if st['heroes'][0]['visitable'][:2] != pos[:2]:
                 moved = True
@@ -103,7 +104,8 @@ def main():
 
     # 2) open town, find the tavern building by probing
     print(cmd(ag, 'open_town 0'))
-    time.sleep(1.8)
+    for _ in range(4):
+        time.sleep(0.5)
     d = tree(ag)
     ws = d.get('windows', [])
     town_idx = next((i for i in range(len(ws)) if 'CastleInterface' in wn(d, i)[1]), None)
@@ -115,7 +117,8 @@ def main():
     tavern_at = None
     for n in rects:
         clk(ag, n)
-        time.sleep(1.2)
+        for _ in range(3):
+            time.sleep(0.5)
         d = tree(ag)
         ws = d.get('windows', [])
         if any('TavernWindow' in wn(d, i)[1] for i in range(len(ws))):
@@ -138,7 +141,8 @@ def main():
     g0, h0 = before['resources']['gold'], len(before['heroes'])
     for p in portraits:
         clk(ag, p)
-        time.sleep(1.8)
+        for _ in range(4):
+            time.sleep(0.5)
         now = ag.state(10)
         print('after portrait click: gold', g0, '->', now['resources']['gold'],
               'heroes', h0, '->', len(now['heroes']))
@@ -149,7 +153,8 @@ def main():
     buttons = [n for n in nodes if n['cls'].endswith('CButton') and n['w'] >= 40]
     if buttons:
         clk(ag, max(buttons, key=lambda n: n['w']))
-        time.sleep(2.0)
+        for _ in range(4):
+            time.sleep(0.5)
         now = ag.state(10)
         print('after recruit button: gold', g0, '->', now['resources']['gold'],
               'heroes', h0, '->', len(now['heroes']))

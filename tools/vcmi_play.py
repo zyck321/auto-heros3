@@ -168,7 +168,8 @@ class Player:
                 time.sleep(0.8)
                 continue
             if not mine:                         # enemy AI is acting - just wait
-                time.sleep(1.5)
+                for _ in range(3):
+                    time.sleep(0.5)
                 continue
             me = mine[0]
             sig = (active, tuple(me['hex']), me['count'], sum(e['count'] for e in enemies))
@@ -178,14 +179,16 @@ class Player:
                 self.cmd('battle_defend', 5)
                 stall = 0
                 acts += 1
-                time.sleep(1.2)
+                for _ in range(3):
+                    time.sleep(0.5)
                 continue
             enemies.sort(key=lambda e: abs(e['hex'][0] - me['hex'][0]) + abs(e['hex'][1] - me['hex'][1]))
             r = self.cmd(f'battle_attack {enemies[0]["id"]}')
             acts += 1
             if r.startswith('ERR'):
                 self.cmd('battle_defend', 5)
-            time.sleep(1.2)
+            for _ in range(3):
+                time.sleep(0.5)
         return acts > 0
 
     # ---------------- adventure ----------------

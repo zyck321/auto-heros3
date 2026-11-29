@@ -77,7 +77,8 @@ def main():
 
     pr = Process.attach()
     print('snapshot 1 ...'); s1 = snapshot(pr)
-    time.sleep(2.0)
+    for _ in range(4):
+        time.sleep(0.5)
     print('snapshot 2 (idle) ...'); s2 = snapshot(pr)
     noise = diff(s1, s2, args.maxdelta)
     print(f'idle noise: {len(noise)} dwords')

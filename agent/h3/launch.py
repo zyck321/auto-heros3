@@ -31,7 +31,8 @@ def main(already_running=False):
     if not hwnd:
         print('ERROR: game window not found'); sys.exit(1)
     print(f'window ready hwnd={hwnd:#x}')
-    time.sleep(4)  # let init finish (menus build)
+    for _ in range(8):
+        time.sleep(0.5)  # let init finish (menus build)
     # mute
     try:
         from agent.h3.audio import set_mute

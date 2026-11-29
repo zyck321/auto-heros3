@@ -263,13 +263,15 @@ def main() -> int:
                     acts += 1
                     result = {'last': r, 'stacks': len(stacks)}
                     stall = 0
-                    time.sleep(1.2)
+                    for _ in range(3):
+                        time.sleep(0.5)
                     continue
                 enemies.sort(key=lambda e: abs(e['hex'][0] - me['hex'][0]) + abs(e['hex'][1] - me['hex'][1]))
                 r = bot.cmd(f'battle_attack {enemies[0]["id"]}')
                 acts += 1
                 result = {'last': r, 'stacks': len(stacks)}
-                time.sleep(1.6)
+                for _ in range(4):
+                    time.sleep(0.5)
             if not result.get('ended'):
                 bot.cmd('battle_result_ok', 5)
                 time.sleep(1.0)

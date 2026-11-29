@@ -83,17 +83,20 @@ def main() -> int:
                 if 'no_path' not in result.line and 'ERR' not in result.line:
                     moved = True
                     break
-            time.sleep(1.2)
+            for _ in range(3):
+                time.sleep(0.5)
             if not moved:
                 run('close_window')
                 run('end_turn')
-                time.sleep(6)
+                for _ in range(12):
+                    time.sleep(0.5)
         else:
             hero = (st.get('heroes') or [{}])[0]
             if int(hero.get('movement') or 0) < 150:
                 run('close_window')
                 run('end_turn')
-                time.sleep(6)
+                for _ in range(12):
+                    time.sleep(0.5)
             else:
                 run('close_window')
                 run('move_hero 0 9 10 0')

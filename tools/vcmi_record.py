@@ -252,16 +252,19 @@ def main() -> int:
     try:
         # ---- 1/2: environment + PlayerView ----
         cap('功能 1: 屏幕外窗口 + PrintWindow 抓帧（不抢焦点/鼠标，进程静音）')
-        time.sleep(2)
+        for _ in range(4):
+            time.sleep(0.5)
         cap('功能 2: PlayerView — state.json 只含玩家可见信息（资源/英雄/城镇/可见对象）')
         st = agent.state(10)
         dump('state-day1')
-        time.sleep(2)
+        for _ in range(4):
+            time.sleep(0.5)
 
         hero = st['heroes'][0]
         town = st['towns'][0]
         cap(f'局面: day {st["date"]["day"]} | 英雄 {hero["name"]}{hero["visitable"]} | 城镇 {town["name"]} | 金币 {st["resources"]["gold"]}')
-        time.sleep(2)
+        for _ in range(4):
+            time.sleep(0.5)
 
         # ---- 3: build with names/costs ----
         opts = town.get('build_options', [])
@@ -270,7 +273,8 @@ def main() -> int:
         if pick:
             cap(f'功能 3: 建造（名字+造价来自引擎）— {pick.get("name")} {pick.get("cost")}')
             print('[demo]  ', cmd(f'build 0 {pick["id"]}'), flush=True)
-            time.sleep(2)
+            for _ in range(4):
+                time.sleep(0.5)
 
         # ---- 4: recruit ----
         for dw in town.get('dwellings', [])[:3]:
@@ -278,7 +282,8 @@ def main() -> int:
                 break
             cap(f'功能 4: 招募 {dw["level"]} 级兵 x{min(dw["available"], 10)}')
             print('[demo]  ', cmd(f'recruit 0 {dw["level"]} {min(dw["available"], 10)}'), flush=True)
-            time.sleep(1.2)
+            for _ in range(3):
+                time.sleep(0.5)
 
         # ---- 5: tavern second hero ----
         st = agent.state(10)
@@ -286,7 +291,8 @@ def main() -> int:
         if avail:
             cap(f'功能 5: 酒馆第二英雄 — {avail[0].get("name")}')
             print('[demo]  ', cmd(f'recruit_hero 0 {avail[0]["index"]}'), flush=True)
-            time.sleep(2)
+            for _ in range(4):
+                time.sleep(0.5)
 
         # ---- 6: transfer ----
         st = agent.state(10)
@@ -298,7 +304,8 @@ def main() -> int:
             slot = free.pop(0)
             cap(f'功能 6: 驻军→英雄 — {g["creature"]}x{g["count"]} → 槽 {slot}')
             print('[demo]  ', cmd(f'transfer town 0 {g["slot"]} hero 0 {slot}'), flush=True)
-            time.sleep(1.2)
+            for _ in range(3):
+                time.sleep(0.5)
 
         # ---- 7: upgrade ----
         st = agent.state(10)
@@ -307,12 +314,14 @@ def main() -> int:
             creature = st['heroes'][0]['army'][0]['creature']
             cap(f'功能 7: 兵种升级（槽 {slot}，服务器校验）')
             print('[demo]  ', cmd(f'upgrade hero 0 {slot} {creature}'), flush=True)
-            time.sleep(1.5)
+            for _ in range(3):
+                time.sleep(0.5)
 
         # ---- 8: market ----
         cap('功能 8: 市场交易 — 木材→金币 x3')
         print('[demo]  ', cmd('market_trade 0 0 0 6 3'), flush=True)
-        time.sleep(1.5)
+        for _ in range(3):
+            time.sleep(0.5)
 
         # ---- 9: move to a mine, claim only what is verified ----
         st = agent.state(10)
@@ -332,7 +341,8 @@ def main() -> int:
             else:
                 cap(f'未能确认占领 {mines[0]["name"]}（owner={mine_now.get("owner")}, '
                     f'player={my_player}）— 不写成功字幕')
-            time.sleep(2)
+            for _ in range(4):
+                time.sleep(0.5)
 
         # ---- 11: query answering via treasure chest ----
         st = agent.state(10)
@@ -342,9 +352,11 @@ def main() -> int:
             chests.sort(key=lambda o: abs(o['visitable'][0] - hero_pos[0]) + abs(o['visitable'][1] - hero_pos[1]))
             cap(f'功能 11: 走向宝箱 {chests[0]["visitable"]}（会弹出金/经验选择）')
             move_to(chests[0]['visitable'], max_steps=10)
-            time.sleep(1.5)
+            for _ in range(3):
+                time.sleep(0.5)
             answer_queries()
-            time.sleep(2)
+            for _ in range(4):
+                time.sleep(0.5)
 
         # ---- 12: manual battle via BattleAction packets ----
         st = agent.state(10)
@@ -374,7 +386,8 @@ def main() -> int:
                 enemies = [x for x in stacks if x['side'] != my_side]
                 if not mine:
                     cap('功能 12: 手动战斗 — 等待敌方行动')
-                    time.sleep(1.2)
+                    for _ in range(3):
+                        time.sleep(0.5)
                     continue
                 if not enemies:
                     cmd('battle_result_ok')
@@ -385,14 +398,17 @@ def main() -> int:
                 cap(f'功能 12: 手动战斗 — BattleAction 攻击 stack {enemies[0]["id"]} '
                     f'(我方 {me["count"]} vs 敌 {enemies[0]["count"]})')
                 print('[demo]  ', cmd(f'battle_attack {enemies[0]["id"]}'), flush=True)
-                time.sleep(1.4)
+                for _ in range(3):
+                    time.sleep(0.5)
             cap('功能 13: 战斗结果窗口自动关闭（BattleResultWindow::bExitf）')
             cmd('battle_result_ok')
-            time.sleep(2)
+            for _ in range(4):
+                time.sleep(0.5)
 
         dump('final-state')
         cap('演示结束 — 所有操作都是玩家同层接口，最终由服务器校验；无 GM / 无开雾 / 无存档修改')
-        time.sleep(4)
+        for _ in range(8):
+            time.sleep(0.5)
     finally:
         rec.stop()
         ok = encode(frames_dir, out_dir / f'agent-demo-{stamp}.mp4')

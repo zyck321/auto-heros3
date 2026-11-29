@@ -73,7 +73,8 @@ def state(ag):
 def main() -> int:
     ag = get_agent()
     print(cmd(ag, 'open_town 0'))
-    time.sleep(2.0)
+    for _ in range(4):
+        time.sleep(0.5)
     d = tree(ag)
     ws = d.get('windows', [])
     town_idx = next((i for i in range(len(ws)) if 'CastleInterface' in window_nodes(d, i)[1]), None)
@@ -109,7 +110,8 @@ def main() -> int:
     for n in candidates:
         cx, cy = n['x'] + n['w'] // 2, n['y'] + n['h'] // 2
         cmd(ag, f'click {cx} {cy}')
-        time.sleep(1.2)
+        for _ in range(3):
+            time.sleep(0.5)
         d = tree(ag)
         ex = extras(d)
         if ex:
@@ -141,7 +143,8 @@ def main() -> int:
     if portraits:
         p = portraits[0]
         cmd(ag, f"click {p['x'] + p['w'] // 2} {p['y'] + p['h'] // 2}")
-        time.sleep(1.6)
+        for _ in range(4):
+            time.sleep(0.5)
         now = state(ag)
         print('after portrait click: gold', g0, '->', now['resources']['gold'], 'heroes', h0, '->', len(now['heroes']))
         if len(now['heroes']) > h0:
@@ -151,7 +154,8 @@ def main() -> int:
     if buttons:
         b = max(buttons, key=lambda n: n['w'])
         cmd(ag, f"click {b['x'] + b['w'] // 2} {b['y'] + b['h'] // 2}")
-        time.sleep(2.0)
+        for _ in range(4):
+            time.sleep(0.5)
         now = state(ag)
         print('after recruit click: gold', g0, '->', now['resources']['gold'], 'heroes', h0, '->', len(now['heroes']))
         if len(now['heroes']) > h0:

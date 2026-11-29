@@ -60,7 +60,8 @@ def main() -> int:
     found = {}
     for (x, y) in candidates:
         cmd(ag, f'click {x} {y}')
-        time.sleep(1.2)
+        for _ in range(3):
+            time.sleep(0.5)
         roots = ui_roots(ag)
         new = [r for r in roots if r not in ('class AdventureMapInterface', 'class CCastleInterface')]
         print(f'click {x},{y} -> windows={roots}')

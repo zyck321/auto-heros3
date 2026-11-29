@@ -226,7 +226,8 @@ def recruit_replacement_hero(agent, st, log) -> bool:
                     'result': str(res)})
         if res.status == 'REJECTED':
             continue
-        time.sleep(1.5)
+        for _ in range(3):
+            time.sleep(0.5)
         st2 = state(agent)
         if st2.get('heroes'):
             transfer_garrison_to_hero(agent, st2, log)
@@ -249,7 +250,8 @@ def maybe_hire_scout(agent, st, log) -> bool:
         log.append({'kind': 'hire_scout', 'name': a.get('name'), 'result': str(res)})
         if res.status == 'REJECTED':
             continue
-        time.sleep(1.2)
+        for _ in range(3):
+            time.sleep(0.5)
         return bool(state(agent).get('heroes') and len(state(agent)['heroes']) >= 2)
     return False
 

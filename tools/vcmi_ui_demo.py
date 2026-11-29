@@ -96,7 +96,8 @@ def main() -> int:
     try:
         cap('功能: 打开城镇界面（真实 UI）')
         print('[ui]', cmd('open_town 0'), flush=True)
-        time.sleep(2.0)
+        for _ in range(4):
+            time.sleep(0.5)
 
         d = tree()
         ws = d.get('windows', [])
@@ -115,7 +116,8 @@ def main() -> int:
         first = dwell[0]
         cx, cy = first['x'] + first['w'] // 2, first['y'] + first['h'] // 2
         print('[ui]', cmd(f'click {cx} {cy}'), flush=True)
-        time.sleep(2.0)
+        for _ in range(4):
+            time.sleep(0.5)
 
         d = tree()
         ws = d.get('windows', [])
@@ -133,28 +135,33 @@ def main() -> int:
         if len(buttons) >= 2:
             mx = buttons[0]
             cmd(f"click {mx['x'] + mx['w'] // 2} {mx['y'] + mx['h'] // 2}")   # max
-            time.sleep(1.2)
+            for _ in range(3):
+                time.sleep(0.5)
             cap('功能: 点击"最大"选择购买数量')
             buy = buttons[1]
             before = agent.state(10)
             cmd(f"click {buy['x'] + buy['w'] // 2} {buy['y'] + buy['h'] // 2}")  # recruit
             cap('功能: 点击"招募"按钮（真实 UI 点击）')
-            time.sleep(2.5)
+            for _ in range(5):
+                time.sleep(0.5)
             after = agent.state(10)
             g0, g1 = before['resources']['gold'], after['resources']['gold']
             gar0 = {g['creature']: g['count'] for g in before['towns'][0].get('garrison', [])}
             gar1 = {g['creature']: g['count'] for g in after['towns'][0].get('garrison', [])}
             cap(f'验证: 金币 {g0} -> {g1}, 驻军 {gar0} -> {gar1}')
             print('[ui] state change:', g0, '->', g1, gar0, '->', gar1, flush=True)
-        time.sleep(1.5)
+        for _ in range(3):
+            time.sleep(0.5)
 
         cap('功能: 关闭招募窗口 / 返回冒险地图')
         cmd('close_top')
         time.sleep(1.0)
         cmd('close_top')
-        time.sleep(1.5)
+        for _ in range(3):
+            time.sleep(0.5)
         cap('演示结束：招募完全通过界面点击完成（无直接动作 API）')
-        time.sleep(3)
+        for _ in range(6):
+            time.sleep(0.5)
     finally:
         rec.stop()
         ok = vcmi_record.encode(frames_dir, out_dir / f'ui-recruit-demo-{stamp}.mp4')

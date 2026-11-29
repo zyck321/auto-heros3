@@ -316,7 +316,8 @@ def main() -> int:
 
         # The MCP precondition reads its own fresh before-state: wait a moment for the 2 s town
         # cache so the bridge and the MCP see the same "no visiting hero".
-        time.sleep(2.2)
+        for _ in range(11):
+            time.sleep(0.2)
         clear_queries()
         st = state_now()
         gold_before = int((st.get('resources') or {}).get('gold') or 0)

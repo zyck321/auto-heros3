@@ -45,7 +45,8 @@ def main() -> int:
         if int(hero.get('movement') or 0) < 200:
             run('close_window')
             run('end_turn')
-            time.sleep(5)
+            for _ in range(10):
+                time.sleep(0.5)
             continue
         point = WAYPOINTS[index % len(WAYPOINTS)]
         index += 1

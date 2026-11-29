@@ -75,7 +75,8 @@ if enemies:
             time.sleep(0.8)
         run('close_window')
         run('end_turn')
-        time.sleep(8)
+        for _ in range(16):
+            time.sleep(0.5)
         st = state()
         hero = (st.get('heroes') or [{}])[0]
         enemies = [o for o in st.get('objects') or []
@@ -87,7 +88,8 @@ if enemies:
     pos = enemies[0].get('visitable') or [0, 0]
     run('close_window')
     run(f'move_hero 0 {pos[0]} {pos[1]} 0')
-    time.sleep(1.5)
+    for _ in range(3):
+        time.sleep(0.5)
     fight(120)
 
 st = state()

@@ -91,10 +91,12 @@ def prepare(attempts: int = 4):
                        [pos[0] - 1, pos[1]]):
             r = cmd(ag, f'move_hero 0 {target[0]} {target[1]} 0')
             if r.startswith('OK'):
-                time.sleep(1.5)
+                for _ in range(3):
+                    time.sleep(0.5)
                 break
         cmd(ag, 'open_town 0')
-        time.sleep(1.8)
+        for _ in range(4):
+            time.sleep(0.5)
         d = tree(ag)
         ws = d.get('windows', [])
         town_idx = next((i for i in range(len(ws)) if 'CastleInterface' in wn(d, i)[1]), None)
@@ -140,14 +142,17 @@ def main():
 
     try:
         cap('UI 演示：招募界面 + 酒馆招英雄（全部通过模拟鼠标点击完成）')
-        time.sleep(2.2)
+        for _ in range(5):
+            time.sleep(0.5)
         cap('第一步：英雄已移出城镇（H3 规则：有英雄在城里时酒馆不能雇新英雄）')
-        time.sleep(1.2)
+        for _ in range(3):
+            time.sleep(0.5)
 
         # --- town screen (already open from prepare; reopen to be sure) ---
         cap('第二步：打开城镇界面（真实 UI）')
         print('[ui2]', cmd(ag, 'open_town 0'), flush=True)
-        time.sleep(2.0)
+        for _ in range(4):
+            time.sleep(0.5)
 
         # --- recruit troops through the dwelling window ---
         cap('第三步：点击兵营图标，打开招募窗口')
@@ -161,7 +166,8 @@ def main():
             cap('没有找到招募建筑')
             raise SystemExit(1)
         clk(ag, dwell[0])
-        time.sleep(2.0)
+        for _ in range(4):
+            time.sleep(0.5)
 
         d = tree(ag)
         ws = d.get('windows', [])
@@ -176,12 +182,15 @@ def main():
         before = ag.state(10)
         g0 = before['resources']['gold']
         clk(ag, buttons[0])          # max
-        time.sleep(1.2)
+        for _ in range(3):
+            time.sleep(0.5)
         clk(ag, buttons[1])          # recruit
-        time.sleep(2.4)
+        for _ in range(5):
+            time.sleep(0.5)
         after = ag.state(10)
         cap(f'验证：金币 {g0} -> {after["resources"]["gold"]}（界面点击完成购买）')
-        time.sleep(1.6)
+        for _ in range(4):
+            time.sleep(0.5)
         # close only the recruitment window - close_window on the wrong window would pop the town
         dnow = tree(ag)
         wsnow = dnow.get('windows', [])
@@ -195,12 +204,14 @@ def main():
         if not any('CCastleInterface' in wn(dnow, i)[1] for i in range(len(dnow.get('windows', [])))):
             cap('重新打开城镇界面')
             cmd(ag, 'open_town 0')
-            time.sleep(2.0)
+            for _ in range(4):
+                time.sleep(0.5)
 
         # --- tavern: select hero then hire ---
         cap('第五步：点击酒馆建筑（招募英雄界面）')
         clk(ag, tavern_building)
-        time.sleep(2.0)
+        for _ in range(4):
+            time.sleep(0.5)
 
         def tavern_index() -> int | None:
             dd = tree(ag)
@@ -218,7 +229,8 @@ def main():
                     if n['cls'].endswith('CBuildingRect')]
             for n in cand:
                 clk(ag, n)
-                time.sleep(1.2)
+                for _ in range(3):
+                    time.sleep(0.5)
                 ti = tavern_index()
                 if ti is not None:
                     print('[ui2] tavern reopened via building', flush=True)
@@ -238,21 +250,26 @@ def main():
         cap('第六步：点英雄头像选中（酒馆窗口，观众可见）')
         if portraits:
             clk(ag, portraits[0])
-            time.sleep(1.6)
+            for _ in range(4):
+                time.sleep(0.5)
         cap('第七步：点“招募”按钮雇佣英雄')
         if buttons:
             clk(ag, max(buttons, key=lambda n: n['w']))
-            time.sleep(2.4)
+            for _ in range(5):
+                time.sleep(0.5)
         after = ag.state(10)
         cap(f'验证：金币 {g0} -> {after["resources"]["gold"]}，英雄 {h0} -> {len(after["heroes"])}：'
             f'{", ".join(h["name"] for h in after["heroes"])}')
-        time.sleep(2.0)
+        for _ in range(4):
+            time.sleep(0.5)
         cmd(ag, 'close_window')
         time.sleep(0.8)
         cmd(ag, 'close_window')
-        time.sleep(1.2)
+        for _ in range(3):
+            time.sleep(0.5)
         cap('演示结束：招兵 + 招英雄全部通过界面点击完成；没有任何直接动作 API')
-        time.sleep(3)
+        for _ in range(6):
+            time.sleep(0.5)
     finally:
         rec.stop()
         ok = vcmi_record.encode(frames_dir, out_dir / f'ui-full-demo-{stamp}.mp4')

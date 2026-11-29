@@ -86,7 +86,8 @@ def ensure_town(ag):
     if any('CCastleInterface' in wn(d, i)[1] for i in range(len(d.get('windows', [])))):
         return True
     cmd(ag, 'open_town 0')
-    time.sleep(1.8)
+    for _ in range(4):
+        time.sleep(0.5)
     d = tree(ag)
     return any('CCastleInterface' in wn(d, i)[1] for i in range(len(d.get('windows', []))))
 
@@ -108,9 +109,11 @@ def attempt(rec_factory, frames_dir):
         st = ag.state(10)
         pos = list(st['heroes'][0]['visitable'])
         cap('开局：冒险地图（屏幕外窗口、进程静音、不抢鼠标焦点）')
-        time.sleep(2.5)
+        for _ in range(5):
+            time.sleep(0.5)
         cap(f'当前：day {st["date"]["day"]}，英雄 {st["heroes"][0]["name"]} 在城镇 {st["towns"][0]["name"]}')
-        time.sleep(2.0)
+        for _ in range(4):
+            time.sleep(0.5)
 
         # 1) walk the hero out of town - on camera
         cap('第一步：把英雄移出城镇（H3 规则：城里有英雄时酒馆不能雇新英雄）')
@@ -120,21 +123,24 @@ def attempt(rec_factory, frames_dir):
             r = cmd(ag, f'move_hero 0 {target[0]} {target[1]} 0')
             print('[cam]  move', target, '->', r, flush=True)
             if r.startswith('OK'):
-                time.sleep(2.0)
+                for _ in range(4):
+                    time.sleep(0.5)
                 st = ag.state(10)
                 if list(st['heroes'][0]['visitable'])[:2] != pos[:2]:
                     moved = True
                     pos = list(st['heroes'][0]['visitable'])
                     break
         cap(f'英雄已走到 {pos[:2]}（画面上可以看到移动）')
-        time.sleep(2.2)
+        for _ in range(5):
+            time.sleep(0.5)
         if not moved:
             return None
 
         # 2) town screen
         cap('第二步：打开城镇界面（真实 UI）')
         cmd(ag, 'open_town 0')
-        time.sleep(2.4)
+        for _ in range(5):
+            time.sleep(0.5)
         if not ensure_town(ag):
             return None
         d = tree(ag)
@@ -147,7 +153,8 @@ def attempt(rec_factory, frames_dir):
         tavern = None
         for n in rects:
             clk(ag, n)
-            time.sleep(1.1)
+            for _ in range(3):
+                time.sleep(0.5)
             dd = tree(ag)
             wss = dd.get('windows', [])
             if any('TavernWindow' in wn(dd, i)[1] for i in range(len(wss))):
@@ -159,7 +166,8 @@ def attempt(rec_factory, frames_dir):
             print('[cam] no tavern in this town, retry', flush=True)
             return None
         cap('酒馆窗口已打开（观众可见）')
-        time.sleep(1.8)
+        for _ in range(4):
+            time.sleep(0.5)
         dd = tree(ag)
         wss = dd.get('windows', [])
         ti = next(i for i in range(len(wss)) if 'TavernWindow' in wn(dd, i)[1])
@@ -181,7 +189,8 @@ def attempt(rec_factory, frames_dir):
         if not dwell:
             return None
         clk(ag, dwell[0])
-        time.sleep(2.0)
+        for _ in range(4):
+            time.sleep(0.5)
         d = tree(ag)
         ws = d.get('windows', [])
         ri = next((i for i in range(len(ws)) if 'Recruitment' in wn(d, i)[1]), None)
@@ -194,12 +203,15 @@ def attempt(rec_factory, frames_dir):
         before = ag.state(10)
         g0 = before['resources']['gold']
         clk(ag, rb[0])
-        time.sleep(1.2)
+        for _ in range(3):
+            time.sleep(0.5)
         clk(ag, rb[1])
-        time.sleep(2.4)
+        for _ in range(5):
+            time.sleep(0.5)
         after = ag.state(10)
         cap(f'验证：金币 {g0} -> {after["resources"]["gold"]}（招募完成）')
-        time.sleep(1.6)
+        for _ in range(4):
+            time.sleep(0.5)
         # close only the recruitment window
         dn = tree(ag)
         if any('Recruitment' in wn(dn, i)[1] for i in range(len(dn.get('windows', [])))):
@@ -210,7 +222,8 @@ def attempt(rec_factory, frames_dir):
         # 4) hire a hero in the tavern
         cap('第六步：回到酒馆，选择英雄并点“招募”')
         clk(ag, tavern)
-        time.sleep(2.0)
+        for _ in range(4):
+            time.sleep(0.5)
         dd = tree(ag)
         wss = dd.get('windows', [])
         ti = next((i for i in range(len(wss)) if 'TavernWindow' in wn(dd, i)[1]), None)
@@ -224,15 +237,18 @@ def attempt(rec_factory, frames_dir):
         cap('第七步：点英雄头像选中')
         if portraits:
             clk(ag, portraits[0])
-            time.sleep(1.6)
+            for _ in range(4):
+                time.sleep(0.5)
         cap('第八步：点“招募”按钮雇佣英雄')
         if tbuttons:
             clk(ag, max(tbuttons, key=lambda n: n['w']))
-            time.sleep(2.4)
+            for _ in range(5):
+                time.sleep(0.5)
         after = ag.state(10)
         cap(f'验证：金币 {g0} -> {after["resources"]["gold"]}，英雄 {h0} -> {len(after["heroes"])}：'
             f'{", ".join(h["name"] for h in after["heroes"])}')
-        time.sleep(2.2)
+        for _ in range(5):
+            time.sleep(0.5)
         if len(after['heroes']) <= h0:
             print('[cam] hire failed, retry', flush=True)
             return None
@@ -240,9 +256,11 @@ def attempt(rec_factory, frames_dir):
         time.sleep(0.8)
         ensure_town(ag)
         cmd(ag, 'close_window')
-        time.sleep(1.4)
+        for _ in range(3):
+            time.sleep(0.5)
         cap('演示结束：移动、进城、招募、雇英雄全部在画面中完成（无隐藏步骤）')
-        time.sleep(3.0)
+        for _ in range(6):
+            time.sleep(0.5)
         ok = True
         return frames_dir
     finally:
@@ -277,7 +295,8 @@ def main() -> int:
                                                    capture_output=True)
         except Exception:
             pass
-        time.sleep(2)
+        for _ in range(4):
+            time.sleep(0.5)
     print('[cam] all attempts failed')
     return 1
 

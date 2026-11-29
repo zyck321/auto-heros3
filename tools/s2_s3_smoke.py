@@ -68,7 +68,8 @@ def main() -> int:
             query = state.get('query')
             if query:
                 act('answer', {'value': query.get('options', [{}])[0].get('index', 0)})
-        time.sleep(2)
+        for _ in range(4):
+            time.sleep(0.5)
     else:
         print('NO BATTLE within 120s')
         state = observe()

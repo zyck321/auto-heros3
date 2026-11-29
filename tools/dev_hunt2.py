@@ -102,15 +102,18 @@ def main() -> int:
             if not moved:
                 run('close_window')
                 run('end_turn')
-                time.sleep(6)
+                for _ in range(12):
+                    time.sleep(0.5)
             else:
-                time.sleep(1.2)
+                for _ in range(3):
+                    time.sleep(0.5)
             continue
 
         if movement < 150:
             run('close_window')
             run('end_turn')
-            time.sleep(6)
+            for _ in range(12):
+                time.sleep(0.5)
         else:
             run('close_window')
             run('move_hero 0 9 10 0')

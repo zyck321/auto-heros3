@@ -210,7 +210,8 @@ def main() -> int:
             if res.get('status') == 'completed':
                 break
             if 'not_my_turn' in str(res.get('evidence', '')):
-                time.sleep(2)                   # opponent turn still settling, retry
+                for _ in range(10):
+                    time.sleep(0.2)                   # opponent turn still settling, retry
                 continue
             time.sleep(1)
         check('build_completed', res.get('status') == 'completed' and res.get('ok') is True,

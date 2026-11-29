@@ -564,7 +564,8 @@ def main() -> int:
         # ---- 6) recording identity ------------------------------------------------------------
         rec = M.recording_start(fps=15, height=768)
         check('T35L-11 recording started', rec.get('ok') is True, str(rec.get('error')))
-        time.sleep(1.4)
+        for _ in range(7):
+            time.sleep(0.2)
         rec_stop = M.recording_stop()
         health = rec_stop.get('health') or {}
         identity = rec_stop.get('identity') or {}

@@ -170,7 +170,8 @@ def fight_battle(agent: VcmiAgent, max_actions: int = 60) -> str:
         tgt = enemies[0]
         agent.execute(f"battle_attack {tgt['id']}", result_timeout=8)
         actions += 1
-        time.sleep(1.2)
+        for _ in range(3):
+            time.sleep(0.5)
     return f'battle still active after {actions} actions'
 
 

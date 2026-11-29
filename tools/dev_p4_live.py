@@ -30,7 +30,8 @@ second = M.recording_start(fps=10, height=768)
 print('recording_start #2 (should be recording_active)', second.get('ok'), second.get('error'))
 print('recording_status', {key: M.recording_status().get(key)
                            for key in ('recording', 'dir', 'pid')})
-time.sleep(3)
+for _ in range(6):
+    time.sleep(0.5)
 stopped = M.recording_stop()
 print('recording_stop', stopped.get('ok'), 'frames', stopped.get('frames'),
       'bytes', stopped.get('bytes'), 'recovered', stopped.get('recovered'))

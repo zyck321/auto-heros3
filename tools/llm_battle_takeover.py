@@ -40,12 +40,14 @@ def main() -> int:
             state = agent.state(timeout=10)
         except Exception as exc:
             print('state:', exc, flush=True)
-            time.sleep(2)
+            for _ in range(4):
+                time.sleep(0.5)
             continue
         battle = state.get('battle') or {}
         if battle.get('active'):
             break
-        time.sleep(5)
+        for _ in range(10):
+            time.sleep(0.5)
     if not battle.get('active'):
         print('NO BATTLE within poll window; day', (state.get('date') or {}).get('day'), flush=True)
         return 0
@@ -72,7 +74,8 @@ def main() -> int:
         mine = [x for x in stacks if x['id'] == active and x['side'] == my_side]
         enemies = [x for x in stacks if x['side'] != my_side]
         if not mine or not enemies:
-            time.sleep(1.2)
+            for _ in range(3):
+                time.sleep(0.5)
             continue
         target = min(enemies, key=lambda e: e['count'])
         res = agent.execute(f"battle_attack {target['id']}", verify=None, result_timeout=15)
@@ -82,7 +85,8 @@ def main() -> int:
         if res.status == 'REJECTED':
             r2 = agent.execute('battle_defend', verify=None, result_timeout=12)
             print('ORDER defend ->', r2.status, 'seq', r2.seq, flush=True)
-        time.sleep(1.6)
+        for _ in range(4):
+            time.sleep(0.5)
     print('orders issued:', issued, flush=True)
     return 0
 

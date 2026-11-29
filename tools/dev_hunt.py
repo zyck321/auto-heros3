@@ -93,20 +93,23 @@ def main() -> int:
             if int(hero.get('movement') or 0) < 200:
                 run('close_window')
                 run('end_turn')
-                time.sleep(6)
+                for _ in range(12):
+                    time.sleep(0.5)
                 continue
             target = enemies[0]
             pos = target.get('visitable') or [0, 0]
             print(f'[hunt] day={day} ATTACK {target["name"]} at {pos[:2]} army={army}',
                   flush=True)
             act(f'move_hero 0 {pos[0]} {pos[1]} 0')
-            time.sleep(1.5)
+            for _ in range(3):
+                time.sleep(0.5)
             continue
 
         movement = int(hero.get('movement') or 0)
         if movement < 120:
             act('end_turn')
-            time.sleep(6)
+            for _ in range(12):
+                time.sleep(0.5)
             continue
         point = PATROL[patrol_index % len(PATROL)]
         patrol_index += 1

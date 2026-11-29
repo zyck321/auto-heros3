@@ -169,7 +169,8 @@ def main():
     win = wait_window()
     if not win:
         print('window never appeared'); return
-    time.sleep(1.5)
+    for _ in range(3):
+        time.sleep(0.5)
     win = find_client_windows()[0]
     if '--onscreen' in sys.argv:
         place(win['hwnd'], 0, 0)
@@ -192,7 +193,8 @@ def main():
     # --- off-screen observability: engine screenshot via F3 ---
     if '--f3' in sys.argv:
         post_key(win['hwnd'], VK_F3)
-        time.sleep(1.5)
+        for _ in range(3):
+            time.sleep(0.5)
         shots_dir = os.path.join(os.path.expanduser('~'), 'Documents', 'My Games', 'vcmi', 'Screenshots')
         files = sorted(os.listdir(shots_dir)) if os.path.isdir(shots_dir) else []
         print('screenshot dir:', shots_dir, '->', files[-3:] if files else 'EMPTY')

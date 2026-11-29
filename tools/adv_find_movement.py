@@ -28,7 +28,8 @@ def main():
     print('hover:', repr(lab.status_bar_text()))
     for _ in range(2):
         lab.sclick(430, 350, wait=1.3)
-    time.sleep(1.2)
+    for _ in range(3):
+        time.sleep(0.5)
     b = snapshot(pr)
     others = dict(b)
     hits = []

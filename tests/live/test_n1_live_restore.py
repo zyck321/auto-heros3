@@ -303,7 +303,8 @@ def main() -> int:
         # 3) seg1 recording with a real (small) action; keep it long enough for health samples.
         rec1 = M.recording_start(fps=15, height=768)
         check('N1L-3 seg1 recording started', rec1.get('ok') is True, str(rec1.get('error')))
-        time.sleep(1.2)                     # >= 2 T8 health samples (0.5 s interval)
+        for _ in range(6):
+            time.sleep(0.2)                     # >= 2 T8 health samples (0.5 s interval)
         old_request_id = 'n1-live-old-request'
         old_call = M.game_act('end_turn', {}, request_id=old_request_id,
                               thought='N1 live: request id that must not cross the restore')
@@ -396,7 +397,8 @@ def main() -> int:
         # 6) seg2 recording after the restore: identity must differ from seg1.
         rec2 = M.recording_start(fps=15, height=768)
         check('N1L-6 seg2 recording started', rec2.get('ok') is True, str(rec2.get('error')))
-        time.sleep(1.2)                     # >= 2 T8 health samples
+        for _ in range(6):
+            time.sleep(0.2)                     # >= 2 T8 health samples
         M.game_act('end_turn', {}, thought='N1 live: post-restore segment identity check')
         day4_state = wait_day_after(p1_meta.get('day'))
         check('N1L-6a day advanced during seg2',

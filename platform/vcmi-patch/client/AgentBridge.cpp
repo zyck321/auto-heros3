@@ -105,7 +105,7 @@ namespace fs = std::filesystem;
 
 namespace
 {
-constexpr int STATE_INTERVAL_MS = 400;
+constexpr int STATE_INTERVAL_MS = 150;
 
 std::string bridgeDir;
 // ---- D-007 trusted-loop support: session identity + per-command sequence ----
