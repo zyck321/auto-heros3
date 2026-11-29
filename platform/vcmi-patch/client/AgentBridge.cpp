@@ -20,6 +20,14 @@
 
 #include "CPlayerInterface.h"
 #include "PlayerLocalState.h"
+// Our own path cache for the agent's orders.  The player interface cache is built from
+// PathfinderOptions(*cb), i.e. PATHFINDER_IGNORE_GUARDS=false, so it refuses any route that comes
+// near a wandering stack.  The game's own AI does not avoid them at all (it uses its own rule set),
+// so "walking past a monster group" is normal play - it is only the human-facing cache that is
+// conservative.  Building a second cache with ignoreGuards=true keeps that freedom for our orders
+// WITHOUT touching the global setting or the player's own path arrows.
+#include "pathfinder/PathfinderCache.h"
+#include "pathfinder/PathfinderOptions.h"
 #include "GameEngine.h"
 #include "GameInstance.h"
 #include "CServerHandler.h"
@@ -105,9 +113,12 @@ namespace fs = std::filesystem;
 
 namespace
 {
-constexpr int STATE_INTERVAL_MS = 150;
+// Defined further down; needed by the map-view probe as well as by probe/move.
+std::shared_ptr<const CPathsInfo> agentPathsInfo(const CCallback * cb, const CGHeroInstance * hero);
 
 std::string bridgeDir;
+constexpr int STATE_INTERVAL_MS = 150;
+
 // ---- D-007 trusted-loop support: session identity + per-command sequence ----
 std::string sessionId;
 std::atomic<int64_t> currentCmdSeq{0};
@@ -1145,7 +1156,7 @@ std::string computeReachableJson(int heroIdx)
 	if (!pi)
 		return "{\"error\":\"no_player_interface\"}";
 	const CGHeroInstance * hero = heroes[heroIdx];
-	auto info = pi->getPathsInfo(hero);
+	auto info = agentPathsInfo(cb.get(), hero);
 	if (!info)
 		return "{\"error\":\"no_paths\"}";
 
@@ -1542,6 +1553,21 @@ void doReachable(std::istringstream & in)
 }
 
 
+std::shared_ptr<const CPathsInfo> agentPathsInfo(const CCallback * cb, const CGHeroInstance * hero)
+{
+	// One cache for the whole session; rebuilt for this hero on every call because movement points
+	// change with every step (the same reason CPlayerInterface calls invalidatePaths()).
+	static std::unique_ptr<PathfinderCache> cache;
+	if (!cache)
+	{
+		PathfinderOptions options(*cb);
+		options.ignoreGuards = true;
+		cache = std::make_unique<PathfinderCache>(cb, options);
+	}
+	cache->invalidatePaths();
+	return cache->getPathsInfo(hero);
+}
+
 void doProbe(std::istringstream & in)
 {
 	// Reachability query for one or more tiles with a *single* pathfinder run.
@@ -1573,7 +1599,7 @@ void doProbe(std::istringstream & in)
 		return;
 	}
 	const CGHeroInstance * hero = heroes[heroIdx];
-	auto info = pi->getPathsInfo(hero);
+	auto info = agentPathsInfo(cb.get(), hero);
 	if (!info)
 	{
 		appendResult("ERR no_paths");
@@ -1695,7 +1721,7 @@ void doMoveHero(std::istringstream & in)
 		appendResult("ERR no_player_interface");
 		return;
 	}
-	auto pathsInfo = pi->getPathsInfo(hero);
+	auto pathsInfo = agentPathsInfo(cb.get(), hero);
 	if (!pathsInfo)
 	{
 		appendResult("ERR no_paths");

@@ -416,6 +416,16 @@ def test_mcp_tool_source_guard() -> None:
     # Long routes past wandering monsters are refused by the pathfinder, so move_hero must fall back
     # to one legal step instead of answering "no_path" (demonstrated live by the user).
     bridge_src = (ROOT / 'platform' / 'vcmi-patch' / 'client' / 'AgentBridge.cpp').read_text(encoding='utf-8')
+    # The AI walks past monster groups freely; the player interface cache refuses it.  Our orders
+    # therefore use our OWN PathfinderCache built with ignoreGuards = true, without touching the
+    # global setting or the player's cache.
+    check('bridge: agent uses its own path cache',
+          'ignoresGuards = true' in bridge_src or 'options.ignoreGuards = true' in bridge_src,
+          'own cache missing')
+    check('bridge: the player interface cache is not used by probe/move',
+          'auto info = pi->getPathsInfo(hero);' not in bridge_src
+          and 'auto pathsInfo = pi->getPathsInfo(hero);' not in bridge_src,
+          'still borrowing the player cache')
     check('bridge: move_hero can advance one step without a full path',
           'advance_one_step=' in bridge_src, 'step fallback missing')
     check('bridge: the step fallback never steps onto a stack',
