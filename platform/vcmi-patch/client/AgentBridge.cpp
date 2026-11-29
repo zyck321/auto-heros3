@@ -1704,7 +1704,47 @@ void doMoveHero(std::istringstream & in)
 	CGPath path;
 	if (!pathsInfo->getPath(path, visitableTarget))
 	{
-		appendResult("ERR no_path to " + visitableTarget.toString());
+		// A human does not click a far tile once - they click, the hero walks as far as the
+		// pathfinder allows, and they click again.  The pathfinder refuses long routes that would
+		// pass near wandering monsters (default PATHFINDER_IGNORE_GUARDS=false), yet a single step
+		// is always fine.  Live demonstration by the user: (45,30)->(46,31)->(47,32)->(48,32)->
+		// (49,32)->(50,32)->(51,32) one tile at a time, straight past two archangels.
+		// So when the full route is unavailable, take the one step that gets closest to the target.
+		int3 bestStep(-1, -1, -1);
+		int bestDist = 1 << 30;
+		for (int dx = -1; dx <= 1; ++dx)
+		{
+			for (int dy = -1; dy <= 1; ++dy)
+			{
+				if (dx == 0 && dy == 0)
+					continue;
+				const int3 step(hero->visitablePos().x + dx, hero->visitablePos().y + dy, hero->visitablePos().z);
+				if (!cb->isInTheMap(step))
+					continue;
+				const int3 gpStep = cb->getGuardingCreaturePosition(step);
+				if (gpStep.isValid() && gpStep == step)
+					continue; // never step onto a stack by accident
+				CGPath stepPath;
+				if (!pathsInfo->getPath(stepPath, step))
+					continue;
+				const int dist = std::abs(step.x - visitableTarget.x) + std::abs(step.y - visitableTarget.y);
+				if (dist < bestDist)
+				{
+					bestDist = dist;
+					bestStep = step;
+				}
+			}
+		}
+		if (!bestStep.isValid())
+		{
+			appendResult("ERR no_path to " + visitableTarget.toString()
+				+ " (and no single step towards it is legal)");
+			return;
+		}
+		cb->moveHero(hero, {hero->convertFromVisitablePos(bestStep)}, false);
+		appendResult("OK move_hero " + std::to_string(idx) + " target=" + visitableTarget.toString()
+			+ " advance_one_step=" + bestStep.toString() + " full_path=0"
+			+ " movement_left=" + std::to_string(hero->movementPointsRemaining()));
 		return;
 	}
 	// Rule for the tiles around a wandering monster: you may walk THROUGH the control ring, but you

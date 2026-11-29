@@ -405,6 +405,21 @@ def test_mcp_tool_source_guard() -> None:
     check('mcp: never probes outside the map box', 'observed_bounds(state)' in src)
     # The border-walked set must be per RUN: carrying it across a new game made the explorer think
     # the whole border was already visited and stop opening the map (live, 2026-11-29).
+    # A human clicks a far tile, the hero walks as far as the pathfinder allows, then clicks again.
+    # The pathfinder refuses long routes that pass near wandering monsters, so move_hero has to
+    # fall back to one legal step instead of answering "no_path" (he demonstrated exactly that).
+    bridge_src = (ROOT / 'platform' / 'vcmi-patch' / 'client' / 'AgentBridge.cpp').read_text(encoding='utf-8')
+    check('mcp: move_hero can advance one step without a full path',
+          'advance_one_step=' in bridge_src, 'fallback missing')
+    check('mcp: the step fallback never steps onto a stack',
+          'never step onto a stack by accident' in bridge_src, 'stack guard missing')    # A human clicks a far tile, the hero walks as far as the pathfinder allows, then clicks again.
+    # Long routes past wandering monsters are refused by the pathfinder, so move_hero must fall back
+    # to one legal step instead of answering "no_path" (demonstrated live by the user).
+    bridge_src = (ROOT / 'platform' / 'vcmi-patch' / 'client' / 'AgentBridge.cpp').read_text(encoding='utf-8')
+    check('bridge: move_hero can advance one step without a full path',
+          'advance_one_step=' in bridge_src, 'step fallback missing')
+    check('bridge: the step fallback never steps onto a stack',
+          'never step onto a stack by accident' in bridge_src, 'stack guard missing')
     check('mcp: visited store is per run',
           'explored_visited_' in src and '_run_identity()' in src)
 
