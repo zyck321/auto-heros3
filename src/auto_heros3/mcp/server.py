@@ -258,6 +258,29 @@ def _set_unresolved(entry: dict) -> None:
     _atomic_write_json(_unresolved_path(), entry)
 
 
+_TERMINAL_GAME_STATUS = frozenset({'LOSER', 'WINNER', 'DEFEAT', 'VICTORY', 'LOST', 'WON'})
+
+
+def _game_over_error(action: str) -> dict | None:
+    """Refuse a mutating action once the engine has already decided the game.
+
+    Live 11-29 23:25: after `status=LOSER` ("你所有的英雄都背叛了你") six `end_turn` calls all
+    answered `submitted`, so a caller could believe the day would advance.  A terminal status is
+    terminal - say so instead of accepting work that cannot happen.
+    """
+    try:
+        state = json.loads((_dir() / 'state.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    status = str(state.get('status') or '').upper()
+    if status not in _TERMINAL_GAME_STATUS:
+        return None
+    return {'ok': False, 'sent': False, 'status': 'rejected', 'error': 'game_over',
+            'game_status': status, 'action': action,
+            'hint': 'the game is over; nothing was sent. Start a new session '
+                    '(session_start) or load a save to continue'}
+
+
 def _unresolved_error(request: str | None = None) -> dict | None:
     """Error dict when a previous mutating action is still unresolved, else None."""
     unresolved = _load_unresolved()
@@ -4655,6 +4678,9 @@ def game_act(action: str, args: dict | None = None, request_id: str | None = Non
         return deduplicated
     if request_error is not None:
         return request_error
+    game_over = _game_over_error(cmd)
+    if game_over is not None:
+        return game_over
     try:
         _require_lease()
     except RuntimeError as exc:
