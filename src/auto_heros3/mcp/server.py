@@ -6555,6 +6555,22 @@ def town_info(town: int = 0) -> dict:
     return data
 
 
+_DWELLING_HINTS = ('厩', '村舍', '木屋', '拱门', '林地', '之崖', '工坊', '静默之堂',
+                   '暗穴', '鸟阁', '邪眼', '魔泉', '栖鬼', '傀儡', '雕塑家', '法师塔',
+                   '图书馆', '智慧墙', '了望塔', '大本营', '城堡')
+_ECONOMY_HINTS = ('内政厅', '议会', '国会', '市场', '物资仓库', '铁匠铺', '宝物商店')
+
+
+def _build_priority(name: str) -> int:
+    """0 = 兵营（直接变战力）, 1 = 经济, 2 = 其他。AI 也按行为价值挑，不是按 id 顺序。"""
+    text = str(name or '')
+    if any(h in text for h in _DWELLING_HINTS):
+        return 0
+    if any(h in text for h in _ECONOMY_HINTS):
+        return 1
+    return 2
+
+
 def _day_plan(town: int, hero: int) -> dict:
     """The day's OPTIONS, no actions: what can be built, what may be worth walking to.
 
@@ -6574,7 +6590,9 @@ def _day_plan(town: int, hero: int) -> dict:
                           info.get('buildable_now_names') or []):
         cost = next((b.get('cost_total') for b in (info.get('buildings') or [])
                      if b.get('id') == bid), None)
-        plan['build'].append({'id': bid, 'name': bname, 'cost_total': cost})
+        plan['build'].append({'id': bid, 'name': bname, 'cost_total': cost,
+                              'priority': _build_priority(bname)})
+    plan['build'].sort(key=lambda b: (b.get('priority', 2), b.get('cost_total') or 0))
     heroes = st.get('heroes') or []
     if hero < len(heroes):
         here = list(heroes[hero].get('tile') or [0, 0, 0])
@@ -6645,11 +6663,64 @@ def _day_run(town: int, hero: int, build_id: int | None, targets: list | None,
     bought = gather_army(town, hero)
     bought = bought if isinstance(bought, dict) else json.loads(bought)
     out['bought'] = bought.get('bought_total')
+    # B: 招完兵顺手升级（AI 的 GatherArmyBehavior 里每座城都跑 upgradeArmy(town)）。
+    # 只升「买得起」的槽：engine 给了每个兵种的升级目标与单价，钱不够就跳过，不动用建城预算。
+    upgrades_done = []
+    try:
+        gold_now = int((_state_or_error()[0].get('resources') or {}).get('gold') or 0)
+        info = army_info('hero', hero)
+        info = info if isinstance(info, dict) else json.loads(info)
+        for slot in info.get('slots') or []:
+            if not slot.get('upgradable'):
+                continue
+            options = slot.get('upgrades') or []
+            if not options:
+                continue
+            target_creature = options[0].get('creature')
+            unit_cost = int(((options[0].get('cost') or {}).get('gold')) or 0)
+            count = int(slot.get('count') or 0)
+            if target_creature is None or unit_cost * count > gold_now:
+                continue                      # 买不起就留给小刻决定，不花建城的钱
+            res_up = game_act('upgrade', {'owner': 'hero', 'index': hero,
+                                          'slot': int(slot.get('slot')),
+                                          'creature': int(target_creature)})
+            if res_up.get('status') == 'interrupted_query':
+                out.update({'ok': False, 'status': 'interrupted_query',
+                            'query': res_up.get('query'), 'upgraded': upgrades_done})
+                return out
+            upgrades_done.append({'slot': slot.get('slot'), 'to': target_creature,
+                                  'count': count, 'status': res_up.get('status')})
+            gold_now -= unit_cost * count
+    except Exception as exc:                  # noqa: BLE001 - 升级失败不该毁掉一整天
+        upgrades_done.append({'error': f'{type(exc).__name__}: {exc}'})
+    out['upgraded'] = upgrades_done
+
     st = state = _state_or_error()[0]
     if (state.get('query') or {}).get('id'):
         return {'ok': False, 'status': 'interrupted_query', 'query': state['query'],
                 'day': day, 'note': out, 'hint': '招兵弹框了，答完再用 mode=run'}
-    queue = list(targets or [])
+    # 去过的目标不再走：plan 会过滤，run 以前不过滤，同两个点被走了好几天
+    # （live 11-30 00:3x: 幸运之泉/墓室 连续重复）
+    ledger_ids = _load_visited()
+    tile_to_id = {}
+    for obj in (_state_or_error()[0].get('objects') or []):
+        tile = obj.get('tile') or obj.get('pos') or []
+        if len(tile) >= 2:
+            tile_to_id[(int(tile[0]), int(tile[1]))] = str(obj.get('id'))
+    queue = []
+    skipped_visited = []
+    for tgt in (targets or []):
+        try:
+            key = (int(tgt[0]), int(tgt[1]))
+        except (TypeError, ValueError, IndexError):
+            continue
+        oid = tile_to_id.get(key)
+        if oid and oid in ledger_ids:
+            skipped_visited.append({'tile': list(key), 'object_id': oid,
+                                    'visited_day': (ledger_ids.get(oid) or {}).get('day')})
+            continue
+        queue.append(tgt)
+    out['skipped_visited'] = skipped_visited
     steps = 0
     while queue and steps < max_moves and time.time() - started < time_budget_s:
         tgt = queue.pop(0)
