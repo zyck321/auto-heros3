@@ -1,0 +1,87 @@
+# -*- coding: utf-8 -*-
+"""Visited-object ledger (11-29 22:33).
+
+The engine list keeps a windmill/water wheel after it was used, so the agent picked and walked to
+the same ones every day (day 10-16 of the Argonce run).  `_note_visited` records objects a hero
+actually stands on, per run; `game_brief` then marks them `visited: true` with the day.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(ROOT))
+import mcp_server_v2 as M  # noqa: E402
+
+RESULTS: list[tuple[str, bool, str]] = []
+
+
+def check(name: str, ok: bool, detail: str = '') -> None:
+    RESULTS.append((name, bool(ok), str(detail)))
+
+
+def _state(hero_tile, objects):
+    return {'date': {'day': 5},
+            'heroes': [{'i': 0, 'tile': list(hero_tile), 'pos': list(hero_tile)}],
+            'objects': objects}
+
+
+def test_marks_the_object_under_the_hero() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        original_dir = M._dir
+        M._dir = lambda: Path(tmp)  # type: ignore[assignment]
+        try:
+            objects = [{'id': 11, 'kind': 'rewardable', 'name': '风车', 'tile': [11, 12, 0]},
+                       {'id': 12, 'kind': 'rewardable', 'name': '水车', 'tile': [15, 9, 0]}]
+            visited = M._note_visited(_state([11, 12], objects))
+            check('visited: standing object recorded', '11' in visited, str(visited))
+            check('visited: other object not recorded', '12' not in visited, str(visited))
+            again = M._note_visited(_state([11, 12], objects))
+            check('visited: second call is idempotent', again == visited, str(again))
+            # a second day on the same tile must not overwrite the first day
+            moved = _state([11, 12], objects)
+            moved['date']['day'] = 9
+            M._note_visited(moved)
+            stored = M._load_visited()
+            check('visited: first day kept', stored['11']['day'] == 5, str(stored.get('11')))
+        finally:
+            M._dir = original_dir  # type: ignore[assignment]
+
+
+def test_no_hero_tile_is_safe() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        original_dir = M._dir
+        M._dir = lambda: Path(tmp)  # type: ignore[assignment]
+        try:
+            visited = M._note_visited({'heroes': [], 'objects': [{'id': 1, 'tile': [1, 1, 0]}]})
+            check('visited: no heroes -> empty, no crash', visited == {}, str(visited))
+        finally:
+            M._dir = original_dir  # type: ignore[assignment]
+
+
+def test_brief_marks_visited() -> None:
+    source = (ROOT / 'src' / 'auto_heros3' / 'mcp' / 'server.py').read_text(encoding='utf-8')
+    check('wiring: game_brief refreshes the ledger', 'visited_map = _note_visited(st)' in source,
+          'not refreshed')
+    check('wiring: objects carry visited', "entry['visited'] = True" in source, 'not marked')
+
+
+def main() -> int:
+    test_marks_the_object_under_the_hero()
+    test_no_hero_tile_is_safe()
+    test_brief_marks_visited()
+    failures = 0
+    for name, ok, detail in RESULTS:
+        print(('PASS ' if ok else 'FAIL ') + name + (f'  ({detail})' if detail else ''))
+        if not ok:
+            failures += 1
+    print(f'{len(RESULTS) - failures}/{len(RESULTS)} checks passed')
+    return 1 if failures else 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

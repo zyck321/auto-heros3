@@ -2692,6 +2692,7 @@ def game_brief(hero: int | None = None, radius: int | None = None, limit: int = 
     except (TypeError, ValueError):
         pass
     heroes_pos_list = [list(h.get('pos') or [0, 0, 0])[:3] for h in heroes]
+    visited_map = _note_visited(st)
     for o in s.get('objects') or []:
         v = list(o.get('pos') or o.get('visitable') or [0, 0, 0])
         while len(v) < 3:
@@ -2723,6 +2724,12 @@ def game_brief(hero: int | None = None, radius: int | None = None, limit: int = 
             entry['owner'] = o['owner']
         if o.get('hover'):
             entry['hover'] = o['hover']
+        # Already-visited rewardables stay in the engine list forever; mark them so the caller can
+        # skip without re-walking (11-29 22:33).
+        seen = visited_map.get(str(o.get('id')))
+        if seen:
+            entry['visited'] = True
+            entry['visited_day'] = (seen or {}).get('day')
         out['objects'].append(entry)
     out['enemies'].sort(key=lambda e: e['dist'])
     out['enemies'] = out['enemies'][:8]
@@ -4224,6 +4231,56 @@ def game_action_status(action_id: str) -> dict:
         if entry.get('action_id') == target:
             return {'ok': True, 'action': entry}
     return {'ok': False, 'error': 'action not found', 'action_id': target}
+
+
+def _visited_path() -> Path:
+    run = str((_run_identity() or {}).get('run_id') or 'default')
+    return _dir() / ('visited_objects_' + run + '.json')
+
+
+def _load_visited() -> dict:
+    try:
+        data = json.loads(_visited_path().read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _note_visited(state: dict) -> dict:
+    """Record which objects a hero has actually stepped on, per run.
+
+    Live 11-29 22:33: the object list never loses a visited windmill/water wheel, so the same ones
+    were picked and walked to again every day (day 10-16).  The engine marks some of them, but not
+    all, and the agent had no ledger of its own.  Returns the updated map.
+    """
+    visited = _load_visited()
+    changed = False
+    hero_tiles = set()
+    for hero in state.get('heroes') or []:
+        tile = hero.get('tile') or hero.get('pos')
+        if isinstance(tile, list) and len(tile) >= 2:
+            hero_tiles.add((int(tile[0]), int(tile[1]), int(tile[2]) if len(tile) > 2 else 0))
+    if not hero_tiles:
+        return visited
+    day = ((state.get('date') or {}).get('day'))
+    for obj in state.get('objects') or []:
+        tile = obj.get('tile') or obj.get('pos') or []
+        if len(tile) < 2:
+            continue
+        key = (int(tile[0]), int(tile[1]), int(tile[2]) if len(tile) > 2 else 0)
+        if key not in hero_tiles:
+            continue
+        oid = str(obj.get('id'))
+        if oid in visited:
+            continue
+        visited[oid] = {'day': day, 'name': obj.get('name'), 'tile': list(key)}
+        changed = True
+    if changed:
+        try:
+            _visited_path().write_text(json.dumps(visited, ensure_ascii=False), encoding='utf-8')
+        except OSError:
+            pass
+    return visited
 
 
 def _enemy_snapshot(state: dict) -> dict:
