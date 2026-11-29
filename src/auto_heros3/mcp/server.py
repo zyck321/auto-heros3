@@ -4376,8 +4376,15 @@ def _enemy_snapshot(state: dict) -> dict:
             'owner': owner,
             'level': obj.get('level'),
             'tile': [int(v) for v in tile[:3]] if len(tile) >= 2 else None,
-            'army': [{'creature': a.get('creature'), 'count': a.get('count')} for a in army],
+            'army': [{'creature': a.get('creature'), 'name': a.get('creature_name'),
+                      'count': a.get('count'), 'tier': a.get('tier'),
+                      'ai_value': a.get('ai_value')} for a in army],
             'total': sum(int(a.get('count') or 0) for a in army),
+            # weight by the engine's AI value when the bridge provides it, so a caller stops
+            # comparing raw counts (38 tier-1 gremlins vs 88 tier-6 units, live 11-29 23:50)
+            'power': (sum(int(a.get('count') or 0) * int(a.get('ai_value') or 0)
+                          for a in army if a.get('ai_value') is not None)
+                      if any(a.get('ai_value') is not None for a in army) else None),
         }
     return out
 
@@ -4395,10 +4402,12 @@ def _enemy_delta(previous: dict, current: dict) -> dict:
             continue
         if was.get('tile') != now.get('tile'):
             moved.append({'id': now['id'], 'name': now['name'], 'from': was.get('tile'),
-                          'to': now.get('tile'), 'army_total': now['total']})
+                          'to': now.get('tile'), 'army_total': now['total'],
+                          'power': now.get('power')})
         if was.get('total') != now.get('total'):
             changed.append({'id': now['id'], 'name': now['name'],
-                            'was': was.get('total'), 'now': now['total']})
+                            'was': was.get('total'), 'now': now['total'],
+                            'power_was': was.get('power'), 'power_now': now.get('power')})
     return {'appeared': appeared, 'gone': gone, 'moved': moved, 'army_changed': changed}
 
 

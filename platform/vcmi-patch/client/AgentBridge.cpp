@@ -1388,7 +1388,14 @@ std::string objectsJson(const std::shared_ptr<CCallback> & cb)
 					firstStack = false;
 					s += "{\"slot\":" + std::to_string(slotEntry.first.getNum())
 						+ ",\"creature\":" + std::to_string(stack.getCreatureID().getNum())
-						+ ",\"count\":" + std::to_string(stack.getCount()) + "}";
+						+ ",\"creature_name\":" + q(creatureName(stack.getCreatureID().getNum()))
+						+ ",\"count\":" + std::to_string(stack.getCount());
+					if (const CCreature * creature = stack.getCreature())
+					{
+						s += ",\"ai_value\":" + std::to_string(creature->getAIValue());
+						s += ",\"tier\":" + std::to_string(creature->getLevel());
+					}
+					s += "}";
 				}
 				s += "]";
 			}

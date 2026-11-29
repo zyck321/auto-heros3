@@ -63,9 +63,12 @@ def test_army_change_is_reported() -> None:
     after = M._enemy_snapshot(_state({'id': 7, 'name': 'A', 'tile': [1, 1, 0],
                                       'army': [{'creature': 3, 'count': 26}]}))
     delta = M._enemy_delta(before, after)
+    # power_was/power_now were added 11-29 23:5x; absent ai_value must stay None, not 0
+    grown = delta['army_changed']
     check('delta: army growth reported',
-          delta['army_changed'] == [{'id': 7, 'name': 'A', 'was': 10, 'now': 26}],
-          str(delta['army_changed']))
+          len(grown) == 1 and grown[0]['was'] == 10 and grown[0]['now'] == 26, str(grown))
+    check('delta: no ai_value -> power unknown',
+          grown[0].get('power_was') is None and grown[0].get('power_now') is None, str(grown[0]))
     check('delta: same tile is not "moved"', delta['moved'] == [], str(delta['moved']))
 
 
