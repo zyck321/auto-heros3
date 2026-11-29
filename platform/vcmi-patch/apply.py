@@ -713,6 +713,32 @@ def patch_puzzle_map_window() -> None:
                'puzzle map window')
 
 
+def patch_pathfinder_ignore_guards() -> None:
+    """Let the pathfinder walk past wandering monsters instead of refusing to move.
+
+    PathfinderOptions.cpp reads ignoreGuards from PATHFINDER_IGNORE_GUARDS, and the client builds
+    its pathfinder cache once when the player interface is created - so the value has to be in the
+    config before the game starts.  The option means exactly "build the path through locations
+    guarded by wandering monsters": walking NEXT to a stack is allowed, stepping ON its tile is
+    still an attack.  Without it every border tile inside a guard ring counts as unreachable and an
+    explorer stands still with "every shroud-border tile here is inside a monster's control ring".
+    """
+    config = TARGET / 'config' / 'gameConfig.json'
+    if not config.exists():
+        log('gameConfig.json not found, skip ignoreGuards')
+        return
+    text = config.read_text(encoding='utf-8')
+    if '"ignoreGuards" : true' in text:
+        log('pathfinder ignoreGuards already true')
+        return
+    if '"ignoreGuards" : false' not in text:
+        log('ignoreGuards entry not found, skip')
+        return
+    config.write_text(text.replace('"ignoreGuards" : false', '"ignoreGuards" : true'),
+                      encoding='utf-8')
+    log('patched config/gameConfig.json (pathfinder ignoreGuards = true)')
+
+
 def main() -> int:
     if not TARGET.exists():
         print(f'VCMI source tree not found: {TARGET}', file=sys.stderr)
@@ -728,6 +754,7 @@ def main() -> int:
     patch_agent_ui()
     patch_recruitment_ui()
     patch_puzzle_map_window()
+    patch_pathfinder_ignore_guards()
     log('done')
     return 0
 

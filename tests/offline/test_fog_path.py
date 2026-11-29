@@ -419,13 +419,19 @@ def test_guarded_tiles_are_refused() -> None:
     """
     region = {}
     for x in range(2, 8):
-        region[(x, 5, 0)] = {'tile': (x, 5, 0), 'reachable': True, 'guarded': x <= 4}
+        region[(x, 5, 0)] = {'tile': (x, 5, 0), 'reachable': True, 'guarded': x <= 4,
+                             # the stack itself stands at (4,5): only that tile is a fight
+                             'mon': x == 4}
     for x in range(2, 8):
-        region[(x, 4, 0)] = {'tile': (x, 4, 0), 'reachable': False, 'guarded': False}
+        region[(x, 4, 0)] = {'tile': (x, 4, 0), 'reachable': False, 'guarded': False, 'mon': False}
     candidates = F.frontier_candidates(region, (2, 5, 0), (10, 5, 0))
-    check('guarded: no guarded tile is a candidate',
-          all(not region[c['tile']].get('guarded') for c in candidates),
-          str([c['tile'] for c in candidates]))
+    # Monsters are obstacles, not walls: the ring around a stack is walkable (PATHFINDER_IGNORE_
+    # GUARDS routes through it), only the stack's own tile is a fight.  Refusing the whole ring is
+    # what made an explorer stand still with "every shroud-border tile is inside a control ring".
+    check('guarded: the monster tile itself is never a candidate',
+          all(c['tile'] != (4, 5, 0) for c in candidates), str([c['tile'] for c in candidates]))
+    check('guarded: a ring tile without the stack on it may be walked',
+          any(c['tile'] == (3, 5, 0) for c in candidates), str([c['tile'] for c in candidates]))
     check('guarded: the free tiles are still offered',
           any(c['tile'][0] >= 5 for c in candidates), str([c['tile'] for c in candidates]))
 

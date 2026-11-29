@@ -75,11 +75,11 @@ DEFAULT_MAX_STEPS = 8
 FULL_LEVEL_PROBE_TILES = 8192
 
 _TILE_RE = re.compile(r'(-?\d+),(-?\d+),(-?\d+)=([01])')
-_FACT_RE = re.compile(r'(turns|cost|len|teleport|embark|guarded|rev)=(-?\d+)')
-_PROBE_FACTS = ('turns', 'cost', 'len', 'teleport', 'embark', 'guarded', 'rev')
+_FACT_RE = re.compile(r'(turns|cost|len|teleport|embark|guarded|mon|rev)=(-?\d+)')
+_PROBE_FACTS = ('turns', 'cost', 'len', 'teleport', 'embark', 'guarded', 'mon', 'rev')
 # Facts the bridge may omit entirely.  `rev` stays None when absent (unknown) so frontier
 # detection can tell "old bridge" from "everything is still fog".
-_OPTIONAL_FACTS = ('teleport', 'embark', 'guarded')
+_OPTIONAL_FACTS = ('teleport', 'embark', 'guarded', 'mon')
 
 MOVE_ACCEPTED = ('completed', 'submitted')
 
@@ -264,12 +264,11 @@ def frontier_candidates(region: dict, hero_tile, target,
         # 2026-11-29).  Dropping them here is what keeps the score meaningful.
         if tile != hero_tile and depth.get(tile, 1 << 30) >= (1 << 30):
             continue
-        # Monsters control their own tile plus the 8 neighbours (CMap::guardingCreaturePosition);
-        # stepping into that ring starts a fight.  The engine's table covers the WHOLE map and is
-        # fog-independent, so this is exactly what a human sees: the danger ring is known even
-        # where the tile itself is dark.  A real player does not cut the corner of a stack, so
-        # neither do we -- refused here rather than "warned about".
-        if region[tile].get('guarded'):
+        # A wandering monster is an OBSTACLE, not a wall: walking through its control ring is
+        # harmless (the engine pathfinder routes through it once PATHFINDER_IGNORE_GUARDS is on),
+        # only stepping ON its own tile starts a fight.  So skip the monster's tile (`mon`) and
+        # allow the ring, instead of refusing every tile around it and standing still.
+        if region[tile].get('mon'):
             guarded_skipped += 1
             continue
         shroud_contact = 0
@@ -335,7 +334,7 @@ def pick_best_frontier(region: dict, hero_tile, *, blocked=frozenset(), visited=
     cs = frontier_candidates(region, hero_tile, hero_tile, blocked=blocked)
     usable = [c for c in cs
               if c['tile'] != hero_tile and c['tile'] not in visited
-              and not region.get(c['tile'], {}).get('guarded')]
+              and not region.get(c['tile'], {}).get('mon')]
     if not usable:
         return None, []
     usable.sort(key=lambda c: (-c['reveal_score'], c['depth'], c['tile']))

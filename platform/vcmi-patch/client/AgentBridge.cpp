@@ -1607,6 +1607,11 @@ void doProbe(std::istringstream & in)
 		// Reported for every probed tile, reachable or not - the fog does not hide it.
 		const int3 guardPos = cb->getGuardingCreaturePosition(int3(x, y, z));
 		out += " guarded=" + std::string(guardPos.isValid() ? "1" : "0");
+		// `mon`: does a wandering monster actually STAND on this tile?  Walking next to a stack is
+		// harmless (the guard ring is advisory, and with PATHFINDER_IGNORE_GUARDS the pathfinder
+		// routes through it); stepping ON its tile starts the fight.  Reporting both facts lets the
+		// explorer treat monsters as obstacles to walk around instead of refusing the whole ring.
+		out += " mon=" + std::string(guardPos == int3(x, y, z) ? "1" : "0");
 		// `rev`: has this tile ever been revealed to us?  CGameInfoCallback::isVisible is exactly
 		// that fact.  It is what an explorer must look at: "not reachable" alone cannot distinguish
 		// black shroud from a wall/water, so a BFS that only sees reachability keeps walking into
