@@ -75,8 +75,11 @@ DEFAULT_MAX_STEPS = 8
 FULL_LEVEL_PROBE_TILES = 8192
 
 _TILE_RE = re.compile(r'(-?\d+),(-?\d+),(-?\d+)=([01])')
-_FACT_RE = re.compile(r'(turns|cost|len|teleport|embark|guarded)=(-?\d+)')
-_PROBE_FACTS = ('turns', 'cost', 'len', 'teleport', 'embark', 'guarded')
+_FACT_RE = re.compile(r'(turns|cost|len|teleport|embark|guarded|rev)=(-?\d+)')
+_PROBE_FACTS = ('turns', 'cost', 'len', 'teleport', 'embark', 'guarded', 'rev')
+# Facts the bridge may omit entirely.  `rev` stays None when absent (unknown) so frontier
+# detection can tell "old bridge" from "everything is still fog".
+_OPTIONAL_FACTS = ('teleport', 'embark', 'guarded')
 
 MOVE_ACCEPTED = ('completed', 'submitted')
 
@@ -115,9 +118,9 @@ def parse_probe_reply(reply: str) -> dict[tuple[int, int, int], dict]:
             tile = (int(tile_match.group(1)), int(tile_match.group(2)), int(tile_match.group(3)))
             current = {'tile': tile, 'reachable': tile_match.group(4) == '1'}
             for fact in _PROBE_FACTS:
-                # `guarded` defaults to 0 (unknown -> treat as safe, same as before this field
-                # existed); the flags too.
-                current[fact] = 0 if fact in ('teleport', 'embark', 'guarded') else None
+                # `guarded`/`rev` default to 0 when the bridge does not send them: unknown ->
+                # treated exactly like before those fields existed.
+                current[fact] = 0 if fact in _OPTIONAL_FACTS else None
             out[tile] = current
             continue
         fact_match = _FACT_RE.fullmatch(token)
@@ -239,6 +242,11 @@ def frontier_candidates(region: dict, hero_tile, target,
         return []
     depth = bfs_depth(hero_tile, walkable)
     hero_distance = manhattan(hero_tile, target)
+    # Does this probe carry the engine's "revealed" flag?  With it the frontier is exact: a tile
+    # of black shroud, not merely a wall.  Without it (older bridge) fall back to "neighbour is
+    # not reachable", which cannot tell shroud from mountains and is why a sweep once circled the
+    # same band for a dozen turns instead of opening new ground.
+    has_rev = any(entry.get('rev') is not None for entry in region.values())
     candidates = []
     guarded_skipped = 0
     for tile in sorted(walkable):
@@ -263,7 +271,13 @@ def frontier_candidates(region: dict, hero_tile, target,
         for neighbour in neighbours8(tile):
             if neighbour not in region:
                 continue
-            if not region[neighbour].get('reachable'):
+            entry = region[neighbour]
+            rev = entry.get('rev')
+            if rev is not None:
+                # exact: only genuinely unseen tiles count as shroud
+                if not rev:
+                    shroud_contact += 1
+            elif not entry.get('reachable'):
                 shroud_contact += 1
         if shroud_contact == 0:
             continue

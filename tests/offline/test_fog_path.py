@@ -501,6 +501,40 @@ def test_direct_step_is_recorded() -> None:
               str(sorted(explorer.visited)))
 
 
+def test_revealed_flag_makes_the_frontier_exact() -> None:
+    """`rev` (CGameInfoCallback::isVisible) separates black shroud from walls.
+
+    Without it "not reachable" meant both, so a sweep kept walking to obstacles it could never
+    reveal -- live: seven heroes circled the same band (y=20..39) for a dozen turns while the real
+    shroud border sat untouched.  With `rev`, only genuinely unseen neighbours count as shroud.
+    """
+    parsed = F.parse_probe_reply('OK probe 5,5,0=1 rev=1 6,5,0=0 rev=0 6,4,0=0 rev=1')
+    check('rev: parsed 1', parsed[(5, 5, 0)]['rev'] == 1, str(parsed[(5, 5, 0)]))
+    check('rev: parsed 0', parsed[(6, 5, 0)]['rev'] == 0, str(parsed[(6, 5, 0)]))
+    old = F.parse_probe_reply('OK probe 5,5,0=1 6,5,0=0')
+    check('rev: absent means unknown (None)', old[(6, 5, 0)]['rev'] is None,
+          str(old[(6, 5, 0)]))
+
+    # All neighbours revealed (one of them blocked terrain): nothing to explore here.
+    region_wall = {(5, 5, 0): {'tile': (5, 5, 0), 'reachable': True, 'rev': 1}}
+    for dx in (-1, 0, 1):
+        for dy in (-1, 0, 1):
+            if (dx, dy) == (0, 0):
+                continue
+            region_wall[(5 + dx, 5 + dy, 0)] = {
+                'tile': (5 + dx, 5 + dy, 0), 'reachable': False, 'rev': 1}
+    check('rev: revealed walls are not a frontier',
+          F.frontier_candidates(region_wall, (5, 5, 0), (16, 5, 0)) == [],
+          str([c['tile'] for c in F.frontier_candidates(region_wall, (5, 5, 0), (16, 5, 0))]))
+
+    # One neighbour still in shroud -> that tile becomes a candidate again.
+    region_fog = dict(region_wall)
+    region_fog[(6, 5, 0)] = {'tile': (6, 5, 0), 'reachable': False, 'rev': 0}
+    cands = F.frontier_candidates(region_fog, (5, 5, 0), (16, 5, 0))
+    check('rev: a shroud neighbour is a frontier',
+          any(c['tile'] == (5, 5, 0) for c in cands), str([c['tile'] for c in cands]))
+
+
 def main() -> int:
     test_parse_probe_reply()
     test_probe_command()
@@ -522,6 +556,7 @@ def main() -> int:
     test_pick_best_frontier()
     test_visited_is_persisted()
     test_direct_step_is_recorded()
+    test_revealed_flag_makes_the_frontier_exact()
     test_mcp_tool_source_guard()
     failed = [name for name, ok, _ in RESULTS if not ok]
     print(f'\n{len(RESULTS) - len(failed)}/{len(RESULTS)} checks passed')

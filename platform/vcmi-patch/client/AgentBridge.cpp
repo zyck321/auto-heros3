@@ -1593,6 +1593,11 @@ void doProbe(std::istringstream & in)
 		// Reported for every probed tile, reachable or not - the fog does not hide it.
 		const int3 guardPos = cb->getGuardingCreaturePosition(int3(x, y, z));
 		out += " guarded=" + std::string(guardPos.isValid() ? "1" : "0");
+		// `rev`: has this tile ever been revealed to us?  CGameInfoCallback::isVisible is exactly
+		// that fact.  It is what an explorer must look at: "not reachable" alone cannot distinguish
+		// black shroud from a wall/water, so a BFS that only sees reachability keeps walking into
+		// terrain it will never reveal (that is why the sweep thrashed around y=20..39 for days).
+		out += " rev=" + std::string(cb->isVisible(int3(x, y, z)) ? "1" : "0");
 		if (reachable && !path.nodes.empty())
 		{
 			// Path facts the player can see in the UI: turn count, movement cost, path length and
