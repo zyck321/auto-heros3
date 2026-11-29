@@ -5568,7 +5568,13 @@ def explore_toward(hero: int, x: int, y: int, z: int = 0, max_steps: int = 8,
                               # always empty and "don't walk yesterday's border again" never
                               # fires.  Observed live: two days in a row walked the same two
                               # tiles while the reachable region stayed at 144.
-                              visited_store=_dir() / 'explored_visited.json')
+                              # Per RUN, not per directory: the border-walked set survived a new
+                              # game, so after a fresh start the explorer believed the whole border
+                              # was already visited and answered "every shroud-border tile in the
+                              # probed area was visited" instead of opening the map (live).
+                              visited_store=_dir() / ('explored_visited_'
+                                                      + str((_run_identity() or {}).get('run_id')
+                                                            or 'default') + '.json'))
     def persist_failure(exc: Exception, attempted_status: str) -> dict:
         # If begin_attempt failed before the bridge call, the newest attempt never left the
         # process; mark it not-sent so the recovery consumer does not treat it as submitted.

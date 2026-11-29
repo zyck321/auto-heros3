@@ -403,6 +403,10 @@ def test_mcp_tool_source_guard() -> None:
     check('mcp: docstring states the fog-of-war rule',
           'evaluateAccessibility' in src and 'fogOfWarMap' in src)
     check('mcp: never probes outside the map box', 'observed_bounds(state)' in src)
+    # The border-walked set must be per RUN: carrying it across a new game made the explorer think
+    # the whole border was already visited and stop opening the map (live, 2026-11-29).
+    check('mcp: visited store is per run',
+          'explored_visited_' in src and '_run_identity()' in src)
 
 
 def test_guarded_tiles_are_refused() -> None:
