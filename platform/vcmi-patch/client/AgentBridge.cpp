@@ -1260,6 +1260,12 @@ std::string cachedLastBattle = "null";
 // quick combat never creates a battle interface, so battleEnd cannot ask the battle callback there.
 int64_t currentBattleID = -1;
 int currentBattleOurSide = -1;
+// Pre-battle army sizes, captured at battleStart from the engine's own stacks (base != nullptr, so
+// war machines and summons do not inflate them).  Without these, BATTLE_END only shows casualties
+// and a 47-vs-7 wipe looks like a结算 bug when it is really an army composition problem (11-29).
+int currentBattleOurStart = -1;
+int currentBattleTheirStart = -1;
+int currentBattleQuick = 0;
 
 uint64_t nowMs()
 {
@@ -4496,11 +4502,19 @@ void publishBattleResult(int64_t battleID, const void * battleResult)
 	const std::string theirLosses = formatLosses(result->casualties[theirSide]);
 	const bool weAttack = ourSide == BattleSide::ATTACKER;
 
+	const auto startText = [](int value) {
+		return value >= 0 ? std::to_string(value) : std::string("?");
+	};
+	const std::string preBattle = " our_start=" + startText(currentBattleID == battleID ? currentBattleOurStart : -1)
+		+ " their_start=" + startText(currentBattleID == battleID ? currentBattleTheirStart : -1)
+		+ " quick_combat=" + std::to_string(currentBattleID == battleID ? currentBattleQuick : 0);
+
 	appendResult("BATTLE_END battle=" + std::to_string(battleID) + " outcome=" + outcome
 		+ " we=" + (weAttack ? "attacker" : "defender")
 		+ " our_losses=" + (ourLosses.empty() ? std::string("none") : ourLosses)
 		+ " their_losses=" + (theirLosses.empty() ? std::string("none") : theirLosses)
-		+ " exp=" + std::to_string(result->exp[ourSide]));
+		+ " exp=" + std::to_string(result->exp[ourSide])
+		+ preBattle);
 
 	// keep it readable from state.json as well
 	cachedLastBattle = "{\"battle\":" + std::to_string(battleID)
@@ -4508,6 +4522,9 @@ void publishBattleResult(int64_t battleID, const void * battleResult)
 		+ ",\"we\":" + q(weAttack ? "attacker" : "defender")
 		+ ",\"our_losses\":" + q(ourLosses)
 		+ ",\"their_losses\":" + q(theirLosses)
+		+ ",\"our_start\":" + startText(currentBattleID == battleID ? currentBattleOurStart : -1)
+		+ ",\"their_start\":" + startText(currentBattleID == battleID ? currentBattleTheirStart : -1)
+		+ ",\"quick_combat\":" + std::to_string(currentBattleID == battleID ? currentBattleQuick : 0)
 		+ ",\"exp\":" + std::to_string(result->exp[ourSide]) + "}";
 }
 
@@ -4856,6 +4873,28 @@ void AgentBridge::noteBattleSide(int64_t battleID, int side)
 {
 	currentBattleID = battleID;
 	currentBattleOurSide = side;
+	currentBattleOurStart = -1;
+	currentBattleTheirStart = -1;
+	currentBattleQuick = CPlayerInterface::battleInt ? 0 : 1;
+	auto * pi = localPlayerInterface();
+	if (!pi || !pi->cb)
+		return;
+	std::shared_ptr<CPlayerBattleCallback> battle = pi->cb->getBattle(BattleID(static_cast<si32>(battleID)));
+	if (!battle)
+		return;
+	int ours = 0;
+	int theirs = 0;
+	for (const CStack * stack : battle->battleGetAllStacks())
+	{
+		if (!stack || !stack->base || !stack->alive())
+			continue;
+		if (static_cast<int>(stack->unitSide()) == side)
+			ours += stack->getCount();
+		else
+			theirs += stack->getCount();
+	}
+	currentBattleOurStart = ours;
+	currentBattleTheirStart = theirs;
 }
 
 
