@@ -1707,31 +1707,55 @@ void doMoveHero(std::istringstream & in)
 		appendResult("ERR no_path to " + visitableTarget.toString());
 		return;
 	}
-	// Refuse a route that walks THROUGH a wandering monster: with PATHFINDER_IGNORE_GUARDS on, the
-	// pathfinder no longer avoids them and would happily march the hero onto a stack (that is how
-	// two heroes died on 2026-11-29, their_losses=none).  Walking beside them is still fine.
-	for (const auto & node : path.nodes)
+	// Rule for the tiles around a wandering monster: you may walk THROUGH the control ring, but you
+	// may not STOP on it.  Attacking the stack itself is the only reason to end a move on a guarded
+	// tile (that is the stack's own tile).
+	const int3 guardAtTarget = cb->getGuardingCreaturePosition(visitableTarget);
+	const bool attackMove = guardAtTarget.isValid() && guardAtTarget == visitableTarget;
+	if (guardAtTarget.isValid() && !attackMove)
 	{
-		const int3 gp = cb->getGuardingCreaturePosition(node.coord);
-		if (gp.isValid() && gp == node.coord)
-		{
-			appendResult("ERR path_crosses_monster " + node.coord.toString()
-				+ " (refused; walking around it is allowed)");
-			return;
-		}
+		appendResult("ERR destination_guarded " + visitableTarget.toString() + " guard="
+			+ guardAtTarget.toString() + " (ring tiles can be passed, not stopped on)");
+		return;
 	}
-
+	// Refuse a route that walks THROUGH a wandering monster: with PATHFINDER_IGNORE_GUARDS on, the
 	std::vector<int3> anchorPath;
 	// CGPath stores nodes destination-first (nodes[0] = destination, nodes.back() = hero),
 	// so walk it backwards to build the movement order - same as HeroMovementController.
+	//
+	// Ring rule: a tile inside a wandering monster's control area may be walked THROUGH but not
+	// STOPPED ON.  Instead of refusing the whole route (which made the hero stand still whenever
+	// the straight line touched a ring), stop at the furthest node that is NOT guarded.  The next
+	// order then continues from there.  An attack move (destination = the stack itself) keeps the
+	// full path on purpose.
+	int lastSafeStop = -1;
 	for (auto it = path.nodes.rbegin(); it != path.nodes.rend(); ++it)
 	{
 		const auto & node = *it;
 		if (node.coord == hero->visitablePos())
 			continue; // the hero itself
+		const int3 gpHere = cb->getGuardingCreaturePosition(node.coord);
+		const bool stackOnTile = gpHere.isValid() && gpHere == node.coord;
+		// A stack's own tile can never be walked over (that is the fight two heroes lost); the
+		// route stops before it and the next order goes around.
+		if (stackOnTile && !attackMove)
+			break;
 		anchorPath.push_back(hero->convertFromVisitablePos(node.coord));
+		if (!gpHere.isValid() || attackMove)
+			lastSafeStop = static_cast<int>(anchorPath.size()) - 1;
 		if (node.turns != 0)
 			break; // cannot reach this turn; move as far as allowed
+	}
+	if (!attackMove && lastSafeStop + 1 < static_cast<int>(anchorPath.size()))
+	{
+		if (lastSafeStop < 0)
+		{
+			appendResult("ERR no_safe_stop towards " + visitableTarget.toString()
+				+ " (every tile up to the first turn is inside a monster ring; rings can be passed "
+				  "but not stood on)");
+			return;
+		}
+		anchorPath.resize(static_cast<size_t>(lastSafeStop) + 1);
 	}
 	if (anchorPath.empty())
 	{
@@ -1741,6 +1765,7 @@ void doMoveHero(std::istringstream & in)
 	cb->moveHero(hero, anchorPath, false);
 	appendResult("OK move_hero " + std::to_string(idx) + " target=" + visitableTarget.toString()
 		+ " steps=" + std::to_string(anchorPath.size())
+		+ (lastSafeStop + 1 < static_cast<int>(path.nodes.size()) ? " truncated_at_safe_tile=1" : "")
 		+ " movement_left=" + std::to_string(hero->movementPointsRemaining()));
 }
 

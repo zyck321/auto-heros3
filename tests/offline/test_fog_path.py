@@ -430,8 +430,13 @@ def test_guarded_tiles_are_refused() -> None:
     # what made an explorer stand still with "every shroud-border tile is inside a control ring".
     check('guarded: the monster tile itself is never a candidate',
           all(c['tile'] != (4, 5, 0) for c in candidates), str([c['tile'] for c in candidates]))
-    check('guarded: a ring tile without the stack on it may be walked',
-          any(c['tile'] == (3, 5, 0) for c in candidates), str([c['tile'] for c in candidates]))
+    # His rule for the ring: it may be walked THROUGH but not STOPPED ON.  So a ring tile is not a
+    # candidate (you would end your move next to the stack), while the path to a further tile may
+    # cross the ring.  That is why the ring is skipped here but the pathfinder is allowed to route
+    # through it.
+    check('guarded: a ring tile is not a stopping point',
+          all(not region[c['tile']].get('guarded') for c in candidates),
+          str([c['tile'] for c in candidates]))
     check('guarded: the free tiles are still offered',
           any(c['tile'][0] >= 5 for c in candidates), str([c['tile'] for c in candidates]))
 

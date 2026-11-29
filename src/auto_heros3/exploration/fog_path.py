@@ -264,11 +264,12 @@ def frontier_candidates(region: dict, hero_tile, target,
         # 2026-11-29).  Dropping them here is what keeps the score meaningful.
         if tile != hero_tile and depth.get(tile, 1 << 30) >= (1 << 30):
             continue
-        # A wandering monster is an OBSTACLE, not a wall: walking through its control ring is
-        # harmless (the engine pathfinder routes through it once PATHFINDER_IGNORE_GUARDS is on),
-        # only stepping ON its own tile starts a fight.  So skip the monster's tile (`mon`) and
-        # allow the ring, instead of refusing every tile around it and standing still.
-        if region[tile].get('mon'):
+        # His rule for the ring around a wandering monster: it may be walked THROUGH, but not
+        # STOPPED ON.  So a ring tile is never a destination while longer paths crossing the ring
+        # stay fine.  `mon`/`cross` are the two cases that would actually start a fight (ending on
+        # the stack, or a route that steps over it).
+        if (region[tile].get('mon') or region[tile].get('cross')
+                or region[tile].get('guarded')):
             guarded_skipped += 1
             continue
         shroud_contact = 0
