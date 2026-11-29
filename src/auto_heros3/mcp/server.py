@@ -437,6 +437,7 @@ def _serialized_mutation(tool: str):
                 # always 'game_act'.  Interrupting on the answer call is also correct - answering one
                 # dialog can open the next (live 11-29 23:02: chest -> level_up -> level_up), and each
                 # one must come back to the caller instead of being swallowed.
+                _note_visited_from_file()
                 interrupted = _query_interrupt(tool, outcome, kwargs)
                 return interrupted if interrupted is not None else outcome
         return wrapper
@@ -4294,7 +4295,10 @@ def _note_visited(state: dict) -> dict:
     if not hero_tiles:
         return visited
     day = ((state.get('date') or {}).get('day'))
+    skip_kinds = {'hero', 'town', 'creature'}   # not rewards; recording them is noise
     for obj in state.get('objects') or []:
+        if str(obj.get('kind') or '') in skip_kinds:
+            continue
         tile = obj.get('tile') or obj.get('pos') or []
         if len(tile) < 2:
             continue
@@ -4313,6 +4317,23 @@ def _note_visited(state: dict) -> dict:
         except OSError:
             pass
     return visited
+
+
+def _note_visited_from_file() -> None:
+    """Refresh the visited ledger straight from state.json (no agent/bridge access).
+
+    Called after every mutating tool.  Recording visits only when some read tool happened to run
+    while the hero stood on the object loses the visit (live 11-29 23:26: the hero stood on the
+    windmill, but game_brief was not called until after he was dead, so nothing was recorded).
+    """
+    try:
+        state = json.loads((_dir() / 'state.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return
+    try:
+        _note_visited(state)
+    except Exception:                    # noqa: BLE001 - bookkeeping must never break an action
+        pass
 
 
 def _enemy_snapshot(state: dict) -> dict:

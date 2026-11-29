@@ -68,6 +68,9 @@ def test_brief_marks_visited() -> None:
     check('wiring: game_brief refreshes the ledger', 'visited_map = _note_visited(st)' in source,
           'not refreshed')
     check('wiring: objects carry visited', "entry['visited'] = True" in source, 'not marked')
+    check('wiring: every mutation refreshes the ledger',
+          '_note_visited_from_file()' in source, 'no post-action hook')
+
 
 
 
@@ -83,11 +86,30 @@ def test_weekly_objects_come_back() -> None:
     check('weekly: windmill and water wheel covered',
           "'windmill'" in source and "'waterWheel'" in source, 'missing types')
 
+
+def test_heroes_are_not_rewards() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        original_dir = M._dir
+        M._dir = lambda: Path(tmp)  # type: ignore[assignment]
+        try:
+            objects = [
+                {'id': 14, 'kind': 'hero', 'name': '威尔斯凯', 'tile': [34, 26, 0]},
+                {'id': 42, 'kind': 'rewardable', 'type': 'windmill', 'name': '风车',
+                 'tile': [43, 25, 0]},
+            ]
+            visited = M._note_visited(_state([43, 25], objects))
+            check('skip: hero object not recorded', '14' not in visited, str(visited))
+            check('skip: windmill still recorded', '42' in visited, str(visited))
+        finally:
+            M._dir = original_dir  # type: ignore[assignment]
+            M._RUNTIME.lease_token = None
+
 def main() -> int:
     test_marks_the_object_under_the_hero()
     test_no_hero_tile_is_safe()
     test_brief_marks_visited()
     test_weekly_objects_come_back()
+    test_heroes_are_not_rewards()
     failures = 0
     for name, ok, detail in RESULTS:
         print(('PASS ' if ok else 'FAIL ') + name + (f'  ({detail})' if detail else ''))
