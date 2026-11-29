@@ -181,7 +181,9 @@ def _agent() -> VcmiAgent:
     return a
 
 
-LEASE_TTL = 600.0        # seconds; every accepted action renews the lease
+LEASE_TTL = 1800.0       # seconds; every accepted action renews the lease.
+# 600 s was too short for a turn where the model thinks between actions: a script called
+# end_turn 10 minutes after acquiring and the lease had silently expired (11-29 22:16).
 # The lease token is owned by _RUNTIME.lease_token (RuntimeContext) and mirrored to
 # <dir>/lease.json.  A server restart loses the in-memory token, so a stale lease file can never
 # be used by a new process - it must call lease_acquire() again.
@@ -189,6 +191,21 @@ LEASE_TTL = 600.0        # seconds; every accepted action renews the lease
 
 def _lease_record(token: str) -> dict:
     return {'owner': 'llm', 'token': token, 'expires_at': time.time() + LEASE_TTL}
+
+
+def _lease_state_line(lease: dict | None) -> str:
+    """One readable line about the lease file: owner, expiry and how long ago/from now."""
+    if not isinstance(lease, dict):
+        return 'lease file missing'
+    try:
+        expires = float(lease.get('expires_at') or 0)
+    except (TypeError, ValueError):
+        return 'lease expiry unreadable'
+    delta = expires - time.time()
+    stamp = time.strftime('%H:%M:%S', time.localtime(expires)) if expires else '?'
+    when = (f'expires in {delta:.0f}s (at {stamp})' if delta >= 0
+            else f'expired {-delta:.0f}s ago (at {stamp})')
+    return f"owner={lease.get('owner')} {when}"
 
 
 def _require_lease() -> None:
@@ -201,15 +218,18 @@ def _require_lease() -> None:
     except (OSError, ValueError):
         raise RuntimeError('no lease: call lease_acquire first')
     if not isinstance(lease, dict) or lease.get('owner') != 'llm':
-        raise RuntimeError('lease not held by this session')
+        raise RuntimeError('lease not held by this session (' + _lease_state_line(lease) + ')')
     if lease.get('token') != _RUNTIME.lease_token:
-        raise RuntimeError('lease token mismatch: call lease_acquire again')
+        # Another process (a script) took the lease over. Say so plainly instead of the old
+        # opaque "token mismatch" - it cost a silent no-op turn on 11-29 22:16.
+        raise RuntimeError('lease token mismatch - another writer took over: '
+                           + _lease_state_line(lease) + '; call lease_acquire again')
     try:
         expired = float(lease.get('expires_at') or 0) < time.time()
     except (TypeError, ValueError):
         expired = True
     if expired:
-        raise RuntimeError('lease expired: call lease_acquire again')
+        raise RuntimeError('lease expired: call lease_acquire again (' + _lease_state_line(lease) + ')')
     # renew on every accepted action so long play sessions do not lose control mid-turn
     try:
         path.write_text(json.dumps(_lease_record(_RUNTIME.lease_token)), encoding='utf-8')
@@ -775,9 +795,13 @@ def _decision_bundle(st: dict) -> list:
 def lease_acquire(force: bool = False, reason: str | None = None) -> dict:
     """Take the single-writer lease (LLM owns the game while it holds this).
 
-    A valid lease held by another writer is NOT overwritten: pass force=True (and optionally a
-    short reason) for an explicit, ledger-recorded takeover after the holder is known to be gone.
-    Expired leases are re-acquirable without force.
+    A valid lease already held by the SAME owner ('llm') is JOINED, not rotated: without force
+    this call adopts the existing token and returns `adopted: true` with the same token, so a
+    helper script can take the lease without silently invalidating the MCP server's token (that
+    mutual clobbering cost a whole no-op turn on 11-29 22:16).
+
+    force=True rotates the token explicitly (ledger-recorded), for when the previous writer is
+    known to be gone.  Expired leases are re-acquirable without force.
     """
     path = _dir() / 'lease.json'
     try:
@@ -789,12 +813,20 @@ def lease_acquire(force: bool = False, reason: str | None = None) -> dict:
             expires = float(existing.get('expires_at') or 0)
         except (TypeError, ValueError):
             expires = 0.0
-        other_writer_holds = expires > time.time() and existing.get('token') != _RUNTIME.lease_token
-        if other_writer_holds and not force:
-            return {'ok': False, 'error': 'lease_held',
-                    'lease': {key: existing.get(key) for key in ('owner', 'expires_at')},
-                    'hint': 'a valid lease is held by another writer; wait for expiry or call '
-                            'lease_acquire(force=True, reason=...) explicitly (ledger-recorded)'}
+        valid = expires > time.time()
+        same_token = existing.get('token') == _RUNTIME.lease_token
+        token = str(existing.get('token') or '')
+        if valid and not force and token:
+            # Same owner, valid lease: keep the token (whether this process already holds it or a
+            # helper process is joining).  Rotating here was the bug the live check caught: the
+            # server's own second call invalidated its first token (11-29 23:04).
+            _RUNTIME.lease_token = token
+            lease = dict(existing)
+            lease['expires_at'] = time.time() + LEASE_TTL
+            _atomic_write_json(path, lease)
+            return {'ok': True, 'lease': lease, 'adopted': True, 'took_over': False,
+                    'note': ('lease already held by this process (token kept)' if same_token
+                             else 'joined the existing llm lease (same token kept)')}
     new_token = uuid.uuid4().hex
     _RUNTIME.lease_token = new_token
     lease = _lease_record(new_token)
@@ -803,7 +835,7 @@ def lease_acquire(force: bool = False, reason: str | None = None) -> dict:
         _ledger({'action': 'lease_acquire', 'source': 'llm-takeover',
                  'detail': {'reason': (reason or '')[:200],
                             'previous_expires_at': existing.get('expires_at')}})
-    return {'ok': True, 'lease': lease,
+    return {'ok': True, 'lease': lease, 'adopted': False,
             'took_over': bool(force and isinstance(existing, dict))}
 
 
