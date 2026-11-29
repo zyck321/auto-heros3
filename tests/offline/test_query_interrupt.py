@@ -69,8 +69,11 @@ def test_interrupt_envelope_carries_the_action() -> None:
     check('interrupt: the interrupted action is echoed',
           (envelope or {}).get('interrupted_action', {}).get('args') == {'hero': 0, 'x': 3, 'y': 4},
           str((envelope or {}).get('interrupted_action')))
-    check('interrupt: resume explains request_id reuse',
-          'request_id' in ((envelope or {}).get('resume') or ''), str((envelope or {}).get('resume')))
+    # Live 11-29 23:03: re-sending the SAME request_id returned the stored result
+    # (deduplicated=true, seq unchanged) instead of continuing - the hint must say so.
+    resume_text = (envelope or {}).get('resume') or ''
+    check('interrupt: resume explains a NEW request_id is needed',
+          '新的' in resume_text and 'deduplicated' in resume_text, resume_text)
     check('interrupt: ok is False so callers cannot mistake it for success',
           (envelope or {}).get('ok') is False, str((envelope or {}).get('ok')))
 
@@ -91,8 +94,8 @@ def test_answer_is_exempt_and_wiring_exists() -> None:
     source = (ROOT / 'src' / 'auto_heros3' / 'mcp' / 'server.py').read_text(encoding='utf-8')
     check('wiring: wrapper asks for an interrupt',
           '_query_interrupt(tool, outcome, kwargs)' in source, 'missing call')
-    check('wiring: answer is exempt',
-          "if tool == 'answer':" in source, 'answer not exempt')
+    check('wiring: no dead answer exemption',
+          "if tool == 'answer':" not in source, 'dead exemption still present')
     check('wiring: ledger records the interrupt', "'status': 'interrupted_query'" in source,
           'no ledger line')
 

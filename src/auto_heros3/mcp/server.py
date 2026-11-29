@@ -404,7 +404,8 @@ def _query_interrupt(tool: str, result: dict, kwargs: dict) -> dict | None:
         'query': _describe_query(query),
         'interrupted_action': {'tool': tool, 'args': kwargs.get('args'),
                                'request_id': kwargs.get('request_id')},
-        'resume': 'answer(value=<option.index>) 之后，用同一 request_id 重发这一步即可继续',
+        'resume': ('answer(value=<option.index>) 之后，用【新的】request_id（或干脆不传）重发这一步；'
+                   '同一个 request_id 只会回放上一次的结果（deduplicated=true），不会继续'),
         'hint': '这是「等框」，不是卡死：引擎在等人选，选完就继续',
     })
     try:
@@ -432,8 +433,10 @@ def _serialized_mutation(tool: str):
                         pass
                     return busy
                 outcome = func(*args, **kwargs)
-                if tool == 'answer':
-                    return outcome
+                # No exemption for answering: `answer` is a game_act ACTION, so the tool name here is
+                # always 'game_act'.  Interrupting on the answer call is also correct - answering one
+                # dialog can open the next (live 11-29 23:02: chest -> level_up -> level_up), and each
+                # one must come back to the caller instead of being swallowed.
                 interrupted = _query_interrupt(tool, outcome, kwargs)
                 return interrupted if interrupted is not None else outcome
         return wrapper
