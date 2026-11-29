@@ -461,18 +461,24 @@ class FogExplorer:
             pass
 
     # -- one probe round ------------------------------------------------------------
-    def region_tiles(self, hero_tile):
-        """Tiles to probe: the whole level when it fits in one command, else a window."""
+    def region_tiles(self, hero_tile, full: bool = False):
+        """Tiles to probe: a local window by default, the whole level only on request.
+
+        Probing the whole level costs ~1700-5200 getPath calls per step and dominated the runtime
+        of one exploration step (0.88 s live).  Exploration only needs the fog border around the
+        hero, so the window is enough; run() escalates to the full level when the window shows no
+        candidate at all.
+        """
         minx, miny, maxx, maxy = self.bounds
         area = max(0, maxx - minx + 1) * max(0, maxy - miny + 1)
-        if area <= FULL_LEVEL_PROBE_TILES:
+        if full and area <= FULL_LEVEL_PROBE_TILES:
             minz = maxz = int(hero_tile[2])
             return [(x, y, minz) for x in range(minx, maxx + 1)
                     for y in range(miny, maxy + 1)]
-        return window_tiles(hero_tile, max(self.radius, 12), self.bounds)
+        return window_tiles(hero_tile, max(self.radius, 10), self.bounds)
 
-    def _probe_region(self, hero_tile) -> dict:
-        region = self.probe(self.region_tiles(hero_tile))
+    def _probe_region(self, hero_tile, full: bool = False) -> dict:
+        region = self.probe(self.region_tiles(hero_tile, full=full))
         self.stats['probes'] += 1
         self.stats['probe_tiles'] += len(region)
         reachable = reachable_tiles(region)
@@ -547,7 +553,10 @@ class FogExplorer:
                 continue                      # yesterday must not be walked again
 
             region = self._probe_region(current)
-            size = len(reachable_tiles(region))
+            # Growth is measured on the accumulated REACHABLE set, not on this probe's window:
+            # with windowed probing the window size does not grow even while new ground opens, and
+            # comparing window sizes made the explorer declare "no_progress" immediately.
+            size = len(self.revealed)
             growth = None if last_region_size is None else size - last_region_size
             self.stats['region_growth'].append(growth)
             self.stats['revealed_tiles'] = len(self.revealed)
@@ -600,6 +609,12 @@ class FogExplorer:
 
 
             candidates = frontier_candidates(region, current, self.target, blocked=self.failed)
+            if not candidates:
+                # The local window is exhausted - widen to the whole level before concluding that
+                # the border is done.  Costs one expensive probe, only when the cheap one finds
+                # nothing (the window probe is ~6x cheaper).
+                region = self._probe_region(current, full=True)
+                candidates = frontier_candidates(region, current, self.target, blocked=self.failed)
             self.stats['frontier_seen'] = len(candidates)
             # Never "step on" the tile the hero is already standing on: the sight ring is
             # already revealed from there, so it cannot open anything new.
