@@ -85,7 +85,9 @@ class FakeMap:
             ok = tile in reach and tile != hero_tile3
             out[tile] = {'tile': tile, 'reachable': ok,
                          'turns': 0 if ok else None, 'cost': None, 'len': None,
-                         'teleport': 0, 'embark': 0}
+                         'teleport': 0, 'embark': 0,
+                         # mirror the bridge: rev = has this tile ever been revealed to us
+                         'rev': 1 if (tile[0], tile[1]) in self.revealed else 0}
         return out
 
     def move(self, tile):
@@ -535,6 +537,31 @@ def test_revealed_flag_makes_the_frontier_exact() -> None:
           any(c['tile'] == (5, 5, 0) for c in cands), str([c['tile'] for c in cands]))
 
 
+def test_target_that_is_seen_but_unreachable_stops_the_walk() -> None:
+    """A revealed-but-unreachable target must stop the walk at once, not tour the border.
+
+    Live: the blue town sat at (9,40) plainly visible across water while the explorer spent ten
+    turns walking the shroud border of the whole reachable component.  The probe covers the whole
+    level and `rev` says the tile is known, so "seen but not reachable" is conclusive.
+    """
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        # wall column at x=5; sight wide enough that the target is revealed from the start
+        sim = FakeMap(width=14, height=12, hero=(2, 5), sight=7,
+                      walls=[(5, y) for y in range(0, 12)])
+        explorer = F.FogExplorer(probe=sim.probe, move=sim.move, observe=sim.state,
+                                 hero=0, target=(8, 5, 0),
+                                 bounds=F.bounds_from_map(sim.w, sim.h),
+                                 max_steps=8, visited_store=Path(tmp) / 'v.json')
+        result = explorer.run()
+        check('unreachable: status is target_unreachable',
+              result['status'] == F.STATUS_TARGET_UNREACHABLE, result['status'])
+        check('unreachable: it did not walk at all', sim.moves == 0, str(sim.moves))
+        check('unreachable: reason names the other component',
+              'another walkable component' in (result.get('reason') or ''),
+              str(result.get('reason')))
+
+
 def main() -> int:
     test_parse_probe_reply()
     test_probe_command()
@@ -557,6 +584,7 @@ def main() -> int:
     test_visited_is_persisted()
     test_direct_step_is_recorded()
     test_revealed_flag_makes_the_frontier_exact()
+    test_target_that_is_seen_but_unreachable_stops_the_walk()
     test_mcp_tool_source_guard()
     failed = [name for name, ok, _ in RESULTS if not ok]
     print(f'\n{len(RESULTS) - len(failed)}/{len(RESULTS)} checks passed')

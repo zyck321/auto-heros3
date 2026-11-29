@@ -89,6 +89,11 @@ STATUS_DIRECT = 'direct'
 STATUS_REACHED = 'reached'
 STATUS_BATTLE = 'battle'
 STATUS_STUCK = 'stuck'
+# The target is revealed but sits in another walkable component (water/wall between us and it).
+# Without this the explorer keeps touring the shroud border for days -- live: ten turns of walking
+# while the blue town was plainly visible across a river.
+STATUS_TARGET_UNREACHABLE = 'target_unreachable'
+STATUS_NO_PROGRESS = 'no_progress'
 STATUS_MAX_STEPS = 'max_steps'
 STATUS_NO_STATE = 'no_state'
 STATUS_NO_HERO = 'no_hero'
@@ -548,6 +553,18 @@ class FogExplorer:
             self.stats['region_growth'].append(growth)
             self.stats['revealed_tiles'] = len(self.revealed)
             last_region_size = size
+            # Give up when stepping along the border stops opening anything: continuing only burns
+            # days circling obstacles that will never become walkable.
+            if growth is not None and growth <= 0:
+                stalled += 1
+            else:
+                stalled = 0
+            if stalled >= 3:
+                return {'ok': False, 'status': STATUS_NO_PROGRESS, 'hero_tile': current,
+                        'target': self.target,
+                        'reason': 'the walkable region has not grown for %d probes' % stalled,
+                        'turns': turns, 'trace': trace, 'stats': dict(self.stats),
+                        'hint': 'this direction is walled off; try another hero, a boat or a gate'}
             target_probe = region.get(self.target)
             if target_probe and target_probe.get('reachable'):
                 result = self.move(self.target)
@@ -569,6 +586,18 @@ class FogExplorer:
                 return {'ok': False, 'status': STATUS_MOVE_FAILED, 'hero_tile': current,
                         'target': self.target, 'move': result, 'turns': turns,
                         'trace': trace, 'stats': dict(self.stats)}
+
+            if target_probe is not None and not target_probe.get('reachable') and target_probe.get('rev'):
+                # The probe covers the whole level, so this is conclusive: the target has been
+                # seen but lies in another walkable component (water / wall).  Touring the shroud
+                # border cannot connect us to it -- say so instead of walking for days.
+                return {'ok': False, 'status': STATUS_TARGET_UNREACHABLE, 'hero_tile': current,
+                        'target': self.target,
+                        'reason': 'target tile is revealed but not reachable from this hero '
+                                  '(water, wall or another walkable component)',
+                        'turns': turns, 'trace': trace, 'stats': dict(self.stats),
+                        'hint': 'needs another route: a boat, a teleport/subterranean gate, or a '
+                                'hero on the other side'}
 
             candidates = frontier_candidates(region, current, self.target, blocked=self.failed)
             self.stats['frontier_seen'] = len(candidates)
