@@ -5572,9 +5572,15 @@ def explore_toward(hero: int, x: int, y: int, z: int = 0, max_steps: int = 8,
                               # game, so after a fresh start the explorer believed the whole border
                               # was already visited and answered "every shroud-border tile in the
                               # probed area was visited" instead of opening the map (live).
+                              # Per RUN *and per hero*: a shared set meant one hero's walked border
+                              # blocked every other hero -- a fresh hero standing next to untouched
+                              # fog answered "every shroud-border tile ... was visited" and could not
+                              # open anything (live 2026-11-29: clearing it let the same hero move
+                              # immediately).
                               visited_store=_dir() / ('explored_visited_'
                                                       + str((_run_identity() or {}).get('run_id')
-                                                            or 'default') + '.json'))
+                                                            or 'default')
+                                                      + '_h' + str(hero) + '.json'))
     def persist_failure(exc: Exception, attempted_status: str) -> dict:
         # If begin_attempt failed before the bridge call, the newest attempt never left the
         # process; mark it not-sent so the recovery consumer does not treat it as submitted.
