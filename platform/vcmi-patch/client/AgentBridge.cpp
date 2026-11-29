@@ -2558,11 +2558,35 @@ void doRecruit(std::istringstream & in)
 		return;
 	}
 
-	// The recruitment window and CBuyArmy take their destination implicitly: the garrisoned
-	// hero's army if a hero is visiting, otherwise the town garrison.  Report which one is used
-	// instead of leaving the caller to guess.
-	const CArmedInstance * dst = town->getUpperArmy();
-	const std::string dest = (dst == static_cast<const CArmedInstance *>(town)) ? "town" : "hero";
+	// Where do the recruits go?  A human's click in the town screen sells to the hero standing IN
+	// the town (the visiting hero).  CGTownInstance::getUpperArmy() only returns the GARRISONED
+	// hero, so the old code parked recruits in the town garrison even with a hero right there and
+	// every player turn needed an extra transfer (live 11-29 22:03).
+	const auto canTake = [creature](const CArmedInstance * army) {
+		if (!army)
+			return false;
+		for (const auto & slot : army->Slots())
+			if (slot.second && slot.second->getCreatureID() == creature)
+				return true;
+		return static_cast<int>(army->Slots().size()) < GameConstants::ARMY_SIZE;
+	};
+	const CArmedInstance * dst = nullptr;
+	std::string dest = "town";
+	if (town->getVisitingHero() && canTake(town->getVisitingHero()))
+	{
+		dst = town->getVisitingHero();
+		dest = "hero";
+	}
+	else if (town->getUpperArmy() != static_cast<const CArmedInstance *>(town) && canTake(town->getUpperArmy()))
+	{
+		dst = town->getUpperArmy();
+		dest = "hero";
+	}
+	else
+	{
+		dst = town;
+		dest = "town";
+	}
 
 	// A destination army holds at most GameConstants::ARMY_SIZE (7) stacks.  Recruiting a creature
 	// it does not already have into a full army CRASHED the client (live: five recruits in a row on
