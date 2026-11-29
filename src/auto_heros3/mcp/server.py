@@ -6620,6 +6620,28 @@ def _day_run(town: int, hero: int, build_id: int | None, targets: list | None,
         if res.get('status') == 'interrupted_query':
             out.update({'ok': False, 'status': 'interrupted_query', 'query': res.get('query')})
             return out
+    # A: 兵一定要落到英雄身上。桥的 recruit 只把兵给「站在城里的英雄」，所以英雄不在城
+    # 就先把他带回城再买 —— 这就是 AI 的 deliverArmyToHero：先会合，再补兵
+    # （live 11-30 00:3x: 英雄在城外，52 个兵全躺在城防，英雄一个人空手出门）
+    st0 = _state_or_error()[0]
+    if isinstance(st0, dict):
+        heroes0 = st0.get('heroes') or []
+        towns0 = st0.get('towns') or []
+        if hero < len(heroes0) and towns0:
+            town_tile0 = towns0[town].get('tile') or []
+            hero_tile0 = heroes0[hero].get('tile') or []
+            if (len(town_tile0) >= 2 and len(hero_tile0) >= 2
+                    and (int(hero_tile0[0]), int(hero_tile0[1])) != (int(town_tile0[0]), int(town_tile0[1]))):
+                res0 = game_act('move_hero', {'hero': hero, 'x': int(town_tile0[0]),
+                                              'y': int(town_tile0[1]),
+                                              'z': int(town_tile0[2]) if len(town_tile0) > 2 else 0})
+                out['moves'].append({'target': 'to_town_for_troops',
+                                     'status': res0.get('status'),
+                                     'line': str(res0.get('bridge_line') or res0.get('error') or '')[:90]})
+                if res0.get('status') == 'interrupted_query':
+                    out.update({'ok': False, 'status': 'interrupted_query',
+                                'query': res0.get('query')})
+                    return out
     bought = gather_army(town, hero)
     bought = bought if isinstance(bought, dict) else json.loads(bought)
     out['bought'] = bought.get('bought_total')
@@ -6650,7 +6672,9 @@ def _day_run(town: int, hero: int, build_id: int | None, targets: list | None,
         if int((st['heroes'][hero].get('movement') or 0)) <= 0:
             out['stop'] = 'movement_spent'
             break
-    if end_turn and not out['stop']:
+    # movement_spent 是正常结局，不是异常：移动力用完就该收天（live 11-30 00:3x:
+    # 这里跳过了 end_turn，day 4 卡住不动）
+    if end_turn and out['stop'] in (None, 'movement_spent'):
         res = game_act('end_turn', {})
         out['end_turn'] = res.get('status')
         if res.get('status') == 'interrupted_query':
@@ -6693,11 +6717,18 @@ def play_day(mode: str = 'plan', town: int = 0, hero: int = 0,
     try:
         if str(mode) == 'plan':
             # 他要的：建城和走路都先停下问，plan 只摆选项，不动手
-            return _day_plan(town, hero)
-        return _day_run(town, hero, build_id, targets, max_moves, time_budget_s,
-                        end_turn, log_path)
+            result = _day_plan(town, hero)
+        else:
+            result = _day_run(town, hero, build_id, targets, max_moves, time_budget_s,
+                              end_turn, log_path)
     except Exception as exc:              # noqa: BLE001 - the caller needs a readable error
         return {'ok': False, 'error': f'play_day failed: {type(exc).__name__}: {exc}'}
+    try:
+        json.dumps(result)
+    except (TypeError, ValueError) as exc:
+        return {'ok': False, 'error': f'play_day returned unserializable result: {exc}',
+                'repr': repr(result)[:300]}
+    return result
 
 
 def _play_day_impl(town: int, hero: int, build_id: int | None, max_moves: int,
