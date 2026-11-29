@@ -6335,6 +6335,29 @@ def battle_start() -> dict:
             'attempts': attempts}
 
 
+def _summarize_town(data: dict) -> dict:
+    """What can be built RIGHT NOW, in one field.
+
+    The engine dump lists every building with `state` ({code, name}), `can_build`, `affordable`,
+    so the caller had to AND three columns to answer "what can I build today" (11-29 22:06: the
+    first attempt filtered on state == 'allowed' and got an empty list).
+    """
+    buildings = [b for b in (data.get('buildings') or []) if isinstance(b, dict)]
+    buildable = [b for b in buildings if b.get('can_build') and b.get('affordable')]
+    blocked = []
+    for b in buildings:
+        if b.get('can_build'):
+            continue
+        state = b.get('state')
+        why = state.get('name') if isinstance(state, dict) else state
+        if not why:
+            continue
+        blocked.append({'id': b.get('id'), 'name': b.get('name'), 'why': why})
+    return {'buildable_now': [b.get('id') for b in buildable],
+            'buildable_now_names': [b.get('name') for b in buildable],
+            'blocked_now': blocked}
+
+
 @mcp.tool()
 def town_info(town: int = 0) -> dict:
     """Read-only town decision dump for building/build-order choices (town_info.json).
@@ -6364,6 +6387,7 @@ def town_info(town: int = 0) -> dict:
     if not isinstance(data, dict):
         return {'ok': False, 'error': 'town_info.json has unexpected shape'}
     data['ok'] = True
+    data.update(_summarize_town(data))
     return data
 
 

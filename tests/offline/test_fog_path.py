@@ -429,6 +429,17 @@ def test_mcp_tool_source_guard() -> None:
     check('bridge: own hero objects stay without a duplicate army',
           'const bool mine = myColor && hero->tempOwner == *myColor;' in bridge_src,
           'ownership check missing')
+    # Live 11-29 22:07: the AI-port branch built candidates without shroud_contact and the trace
+    # read it with [], so explore_toward died with KeyError.  score_fields must tolerate that.
+    from auto_heros3.exploration import fog_path as _fp
+    fields = _fp.score_fields({'distance': 3, 'depth': 0})
+    check('trace: missing score fields default to 0',
+          fields['shroud_contact'] == 0 and fields['reveal_score'] == 0 and fields['distance'] == 3,
+          str(fields))
+    _src = open(_fp.__file__, encoding='utf-8').read()
+    check('trace: AI-branch candidates carry shroud_contact',
+          'ai_candidates.append(' in _src and "'shroud_contact': shroud_contact" in _src,
+          'AI candidates lost the field')
     check('bridge: agent uses its own path cache',
           'ignoresGuards = true' in bridge_src or 'options.ignoreGuards = true' in bridge_src,
           'own cache missing')

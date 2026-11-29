@@ -143,6 +143,20 @@ def probe_command(hero: int, tiles) -> str:
 
 
 # ---------------------------------------------------------------------- geometry helpers
+def score_fields(cand: dict) -> dict:
+    """The score block written into every move's trace, with defaults.
+
+    Live 11-29 22:07: the AI-port branch built candidates without `shroud_contact` / `turns`,
+    while the trace read them with [] and crashed with KeyError mid-exploration.  Reading with
+    defaults means a new branch cannot break the trace again.
+    """
+    return {'distance': cand.get('distance'),
+            'depth': cand.get('depth'),
+            'shroud_contact': cand.get('shroud_contact', 0),
+            'reveal_score': cand.get('reveal_score', 0),
+            'turns': cand.get('turns')}
+
+
 def manhattan(a, b) -> int:
     return abs(int(a[0]) - int(b[0])) + abs(int(a[1]) - int(b[1]))
 
@@ -663,7 +677,7 @@ class FogExplorer:
                 if local_pool:
                     pool = local_pool
                 pool.sort(key=lambda cand: (cand['tile'] in recent,
-                                            cand['distance'], -cand['reveal_score'],
+                                            cand['distance'], -cand.get('reveal_score', 0),
                                             cand['depth'], cand['tile']))
             else:
                 # Faithful port of the AI's exploration pick.
@@ -748,9 +762,7 @@ class FogExplorer:
                 accepted = move_accepted(result)
                 trace.append({'step': len(trace), 'kind': 'frontier', 'from': current,
                               'to': cand['tile'],
-                              'score': {'distance': cand['distance'], 'depth': cand['depth'],
-                                        'shroud_contact': cand['shroud_contact'],
-                                        'turns': cand.get('turns')},
+                              'score': score_fields(cand),
                               'move': result})
                 if accepted:
                     moved = cand
