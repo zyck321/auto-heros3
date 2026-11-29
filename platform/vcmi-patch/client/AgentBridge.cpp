@@ -1597,8 +1597,24 @@ void doProbe(std::istringstream & in)
 		}
 		CGPath path;
 		const bool reachable = info->getPath(path, int3(x, y, z));
+		// Does the path walk THROUGH a wandering monster's own tile?  With PATHFINDER_IGNORE_GUARDS
+		// the pathfinder stops avoiding guard zones - and that also lets it route straight over a
+		// stack, which starts a fight the caller never asked for.  Two heroes died that way
+		// (BATTLE_END outcome=lost, their_losses=none).  Walking BESIDE a stack stays allowed; only
+		// a monster tile on the path is a crossing.
+		bool crossesMonster = false;
+		for (const auto & node : path.nodes)
+		{
+			const int3 gp = cb->getGuardingCreaturePosition(node.coord);
+			if (gp.isValid() && gp == node.coord)
+			{
+				crossesMonster = true;
+				break;
+			}
+		}
 		out += " " + std::to_string(x) + "," + std::to_string(y) + "," + std::to_string(z)
 			+ "=" + (reachable ? "1" : "0");
+		out += " cross=" + std::string(crossesMonster ? "1" : "0");
 		// `guarded`: is this tile inside some monster's control area?  Comes from the engine's
 		// own precomputed CMap::guardingCreaturePositions table (CMap.cpp:361 -- a monster covers
 		// its own tile plus the 8 neighbours), which is built for the WHOLE map at load time and
@@ -1690,6 +1706,19 @@ void doMoveHero(std::istringstream & in)
 	{
 		appendResult("ERR no_path to " + visitableTarget.toString());
 		return;
+	}
+	// Refuse a route that walks THROUGH a wandering monster: with PATHFINDER_IGNORE_GUARDS on, the
+	// pathfinder no longer avoids them and would happily march the hero onto a stack (that is how
+	// two heroes died on 2026-11-29, their_losses=none).  Walking beside them is still fine.
+	for (const auto & node : path.nodes)
+	{
+		const int3 gp = cb->getGuardingCreaturePosition(node.coord);
+		if (gp.isValid() && gp == node.coord)
+		{
+			appendResult("ERR path_crosses_monster " + node.coord.toString()
+				+ " (refused; walking around it is allowed)");
+			return;
+		}
 	}
 
 	std::vector<int3> anchorPath;

@@ -75,11 +75,11 @@ DEFAULT_MAX_STEPS = 8
 FULL_LEVEL_PROBE_TILES = 8192
 
 _TILE_RE = re.compile(r'(-?\d+),(-?\d+),(-?\d+)=([01])')
-_FACT_RE = re.compile(r'(turns|cost|len|teleport|embark|guarded|mon|rev)=(-?\d+)')
-_PROBE_FACTS = ('turns', 'cost', 'len', 'teleport', 'embark', 'guarded', 'mon', 'rev')
+_FACT_RE = re.compile(r'(turns|cost|len|teleport|embark|guarded|mon|cross|rev)=(-?\d+)')
+_PROBE_FACTS = ('turns', 'cost', 'len', 'teleport', 'embark', 'guarded', 'mon', 'cross', 'rev')
 # Facts the bridge may omit entirely.  `rev` stays None when absent (unknown) so frontier
 # detection can tell "old bridge" from "everything is still fog".
-_OPTIONAL_FACTS = ('teleport', 'embark', 'guarded', 'mon')
+_OPTIONAL_FACTS = ('teleport', 'embark', 'guarded', 'mon', 'cross')
 
 MOVE_ACCEPTED = ('completed', 'submitted')
 
