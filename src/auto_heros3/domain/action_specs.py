@@ -37,6 +37,10 @@ ACTION_SPECS = {
     'upgrade': ('upgrade', ('owner', 'index', 'slot', 'creature')),
     'market_trade': ('market_trade', ('town', 'trade_mode', 'sell', 'buy', 'amount')),
     'answer': ('answer', ('value',)),
+    # Read-only probe for one enemy hero's army (bridge dispatch `enemy_army <objectId>`).
+    # Added with objectsJson's army block; the contract test caught that the dispatch existed
+    # without an ACTION_SPECS row, so game_act could not reach it.
+    'enemy_army': ('enemy_army', ('id',)),
     'end_turn': ('end_turn', ()),
     # T35: hero magic.  cast_spell is the adventure-map spellbook request (optional x,y,z target);
     # battle_cast_spell is the battle spellbook request (optional unit stack or hex target).

@@ -712,9 +712,22 @@ class FogExplorer:
                     discovered = discovered_at(tile)
                     if not discovered:
                         continue
+                    shroud_contact = 0
+                    for nb in neighbours8(tile):
+                        entry = region.get(nb)
+                        if entry is None:
+                            continue
+                        rev = entry.get('rev')
+                        if (rev is not None and not rev) or (rev is None and not entry.get('reachable')):
+                            shroud_contact += 1
                     ai_candidates.append({'tile': tile, 'value': (discovered * discovered) / float(cost),
                                           'discovered': discovered, 'distance': manhattan(tile, current),
-                                          'depth': 0, 'cost': cost})
+                                          'depth': 0, 'cost': cost,
+                                          # kept for the trace/score fields, which every move
+                                          # records (it used to KeyError here when the AI branch
+                                          # produced candidates without them - live 11-29 22:07)
+                                          'shroud_contact': shroud_contact,
+                                          'reveal_score': (shroud_contact + 1) ** 2})
                 # scanSector(1) -> scanSector(30) -> whole map, exactly the AI's escalation.
                 chosen = []
                 for limit in (1, 30, None):

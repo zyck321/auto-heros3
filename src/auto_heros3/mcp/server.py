@@ -312,6 +312,83 @@ def _mutation_slot(tool: str):
         _RUNTIME.mutation_lock.release()
 
 
+_QUERY_KIND_TEXT = {
+    'RESOURCE': '金币/资源',
+    'EXPERIENCE': '经验',
+    'PRIMARY_SKILL': '主属性',
+    'SEC_SKILL': '技能',
+    'SPELL': '魔法',
+    'ARTIFACT': '宝物',
+    'CREATURE': '兵',
+}
+
+
+def _describe_query(query: dict) -> dict:
+    """Translate an engine query into the words a human reads, so the caller can decide at once.
+
+    His rule (11-29 23:00): a dialog is an INTERRUPT with immediate feedback, never something the
+    tool answers on its own and never a silent stall.  That only works if the options are readable:
+    `{index:2,type:EXPERIENCE,value:1000}` must arrive as "index 2 = 1000 经验".
+    """
+    if not isinstance(query, dict):
+        return {}
+    described = {'id': query.get('id'), 'type': query.get('type'),
+                 'text': (query.get('text') or '').strip(), 'options': []}
+    for option in query.get('options') or []:
+        kind = str(option.get('type') or '')
+        value = option.get('value')
+        part = {'index': option.get('index'), 'kind': kind, 'value': value}
+        if option.get('name'):
+            part['name'] = option.get('name')
+        if kind == 'EXPERIENCE':
+            part['meaning'] = f'获得 {value} 经验'
+        elif kind == 'RESOURCE':
+            # sub is the resource id (0 wood .. 6 gold); gold is the common one.
+            sub = option.get('sub')
+            label = '金币' if sub == 6 else f'资源{sub}'
+            part['meaning'] = f'获得 {value} {label}'
+        elif kind == 'SEC_SKILL':
+            part['meaning'] = f'技能：{option.get("name") or option.get("sub")}'
+        elif kind == 'PRIMARY_SKILL':
+            part['meaning'] = f'主属性 +{value}'
+        else:
+            part['meaning'] = f'{_QUERY_KIND_TEXT.get(kind, kind)} {value if value is not None else ""}'.strip()
+        described['options'].append(part)
+    if described['type'] == 'level_up':
+        described['hint'] = 'answer(value=<option.index>) 选技能'
+    elif described['type'] == 'select':
+        described['hint'] = 'answer(value=<option.index>) 选选项（不是选项里的数值）'
+    elif described['type'] == 'yes_no':
+        described['hint'] = 'answer(value=1 是 / 0 否)'
+    return described
+
+
+def _query_interrupt(tool: str, result: dict, kwargs: dict) -> dict | None:
+    """Return the interrupt envelope when a UI query is open after this action, else None."""
+    if not isinstance(result, dict):
+        return None
+    state, _ = _state_or_error()
+    query = (state or {}).get('query')
+    if not isinstance(query, dict) or query.get('id') is None:
+        return None
+    envelope = dict(result)
+    envelope.update({
+        'ok': False,
+        'status': 'interrupted_query',
+        'query': _describe_query(query),
+        'interrupted_action': {'tool': tool, 'args': kwargs.get('args'),
+                               'request_id': kwargs.get('request_id')},
+        'resume': 'answer(value=<option.index>) 之后，用同一 request_id 重发这一步即可继续',
+        'hint': '这是「等框」，不是卡死：引擎在等人选，选完就继续',
+    })
+    try:
+        _ledger({'action': tool, 'status': 'interrupted_query', 'accepted': False,
+                 'evidence': f'query {query.get("type")} id={query.get("id")} opened'})
+    except Exception:                    # noqa: BLE001 - the gate must never raise
+        pass
+    return envelope
+
+
 def _serialized_mutation(tool: str):
     """Decorator: run a mutating MCP tool only when no other mutation is in flight (D-014)."""
     def decorate(func):
@@ -328,7 +405,11 @@ def _serialized_mutation(tool: str):
                     except Exception:  # noqa: BLE001 - the gate must never raise
                         pass
                     return busy
-                return func(*args, **kwargs)
+                outcome = func(*args, **kwargs)
+                if tool == 'answer':
+                    return outcome
+                interrupted = _query_interrupt(tool, outcome, kwargs)
+                return interrupted if interrupted is not None else outcome
         return wrapper
     return decorate
 
@@ -4111,6 +4192,79 @@ def game_action_status(action_id: str) -> dict:
         if entry.get('action_id') == target:
             return {'ok': True, 'action': entry}
     return {'ok': False, 'error': 'action not found', 'action_id': target}
+
+
+def _enemy_snapshot(state: dict) -> dict:
+    """Visible enemy heroes keyed by object id, with the facts we may legitimately read."""
+    out = {}
+    for obj in state.get('objects') or []:
+        if str(obj.get('kind') or '') != 'hero':
+            continue
+        owner = obj.get('owner')
+        if owner in (0, None):
+            continue
+        tile = obj.get('tile') or obj.get('pos') or []
+        army = obj.get('army') or []
+        out[str(obj.get('id'))] = {
+            'id': obj.get('id'),
+            'name': obj.get('name'),
+            'owner': owner,
+            'level': obj.get('level'),
+            'tile': [int(v) for v in tile[:3]] if len(tile) >= 2 else None,
+            'army': [{'creature': a.get('creature'), 'count': a.get('count')} for a in army],
+            'total': sum(int(a.get('count') or 0) for a in army),
+        }
+    return out
+
+
+def _enemy_delta(previous: dict, current: dict) -> dict:
+    """What changed since the last look: appeared / gone / moved / grew or shrank."""
+    previous = previous or {}
+    current = current or {}
+    appeared = [current[k] for k in current if k not in previous]
+    gone = [previous[k] for k in previous if k not in current]
+    moved, changed = [], []
+    for key, now in current.items():
+        was = previous.get(key)
+        if not was:
+            continue
+        if was.get('tile') != now.get('tile'):
+            moved.append({'id': now['id'], 'name': now['name'], 'from': was.get('tile'),
+                          'to': now.get('tile'), 'army_total': now['total']})
+        if was.get('total') != now.get('total'):
+            changed.append({'id': now['id'], 'name': now['name'],
+                            'was': was.get('total'), 'now': now['total']})
+    return {'appeared': appeared, 'gone': gone, 'moved': moved, 'army_changed': changed}
+
+
+@mcp.tool()
+def enemy_heroes() -> dict:
+    """Every visible enemy hero, its army, and what changed since the previous call.
+
+    He made this a standing rule (11-29 23:00): each turn must look at where the enemy heroes are
+    and whether they moved.  This tool keeps the previous snapshot per run, so "moved" is computed,
+    not guessed.  Only player-visible facts are reported: the object list is fog-filtered and the
+    army of a visible enemy hero is shown by the hero window (CHeroWindow.cpp:232).
+    """
+    state, state_error = _state_or_error()
+    if state is None:
+        return {'ok': False, 'error': state_error}
+    current = _enemy_snapshot(state)
+    path = _dir() / ('enemy_track_' + str((_run_identity() or {}).get('run_id') or 'default') + '.json')
+    try:
+        previous = json.loads(path.read_text(encoding='utf-8'))
+    except Exception:                       # no file yet / unreadable
+        previous = {}
+    delta = _enemy_delta(previous, current)
+    try:
+        path.write_text(json.dumps(current, ensure_ascii=False), encoding='utf-8')
+    except OSError:
+        pass
+    return {'ok': True, 'day': (state.get('date') or {}).get('day'),
+            'count': len(current),
+            'enemies': sorted(current.values(), key=lambda e: str(e.get('id'))),
+            'delta': delta,
+            'note': 'moved/army_changed 是跟上次调用比；第一次调用全是 appeared'}
 
 
 @mcp.tool()

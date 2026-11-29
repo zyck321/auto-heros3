@@ -1,0 +1,111 @@
+# -*- coding: utf-8 -*-
+"""Query = interrupt (11-29, his rule).
+
+A dialog must come back to the caller IMMEDIATELY with readable options - not answered by the tool
+and not a silent stall.  These checks pin the translation and the envelope so a refactor cannot
+quietly turn "the engine is waiting for a choice" back into "the call hung".
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(ROOT))
+import mcp_server_v2 as M  # noqa: E402
+
+RESULTS: list[tuple[str, bool, str]] = []
+
+
+def check(name: str, ok: bool, detail: str = '') -> None:
+    RESULTS.append((name, bool(ok), str(detail)))
+
+
+CHEST = {'id': 195, 'type': 'select',
+         'text': '{宝箱}\n\n搜索之后你找到一只宝箱…',
+         'options': [{'index': 1, 'type': 'RESOURCE', 'sub': 6, 'value': 1500},
+                     {'index': 2, 'type': 'EXPERIENCE', 'value': 1000}]}
+
+LEVEL_UP = {'id': 196, 'type': 'level_up', 'text': 'hero levelled up',
+            'options': [{'index': 0, 'type': 'SEC_SKILL', 'sub': 2, 'name': '后勤学'},
+                        {'index': 1, 'type': 'SEC_SKILL', 'sub': 19, 'name': '战术'}]}
+
+
+def test_chest_options_are_readable() -> None:
+    described = M._describe_query(CHEST)
+    meanings = [o.get('meaning') for o in described['options']]
+    check('chest: id kept', described['id'] == 195, str(described))
+    check('chest: gold option readable', meanings[0] == '获得 1500 金币', str(meanings))
+    check('chest: exp option readable', meanings[1] == '获得 1000 经验', str(meanings))
+    check('chest: hint says use option index', 'option.index' in (described.get('hint') or ''),
+          str(described.get('hint')))
+
+
+def test_level_up_options_are_readable() -> None:
+    described = M._describe_query(LEVEL_UP)
+    names = [o.get('name') for o in described['options']]
+    check('level_up: names kept', names == ['后勤学', '战术'], str(names))
+    check('level_up: meaning mentions the skill',
+          described['options'][0].get('meaning') == '技能：后勤学', str(described['options'][0]))
+
+
+def test_interrupt_envelope_carries_the_action() -> None:
+    original = M._state_or_error
+    M._state_or_error = lambda: ({'query': CHEST}, None)  # type: ignore[assignment]
+    try:
+        envelope = M._query_interrupt('game_act', {'ok': True, 'status': 'submitted'},
+                                      {'args': {'hero': 0, 'x': 3, 'y': 4}, 'request_id': 'r1'})
+    finally:
+        M._state_or_error = original  # type: ignore[assignment]
+    check('interrupt: status is interrupted_query',
+          (envelope or {}).get('status') == 'interrupted_query', str(envelope)[:120])
+    check('interrupt: query translated', (envelope or {}).get('query', {}).get('id') == 195,
+          str((envelope or {}).get('query'))[:120])
+    check('interrupt: the interrupted action is echoed',
+          (envelope or {}).get('interrupted_action', {}).get('args') == {'hero': 0, 'x': 3, 'y': 4},
+          str((envelope or {}).get('interrupted_action')))
+    check('interrupt: resume explains request_id reuse',
+          'request_id' in ((envelope or {}).get('resume') or ''), str((envelope or {}).get('resume')))
+    check('interrupt: ok is False so callers cannot mistake it for success',
+          (envelope or {}).get('ok') is False, str((envelope or {}).get('ok')))
+
+
+def test_no_query_means_no_interrupt() -> None:
+    original = M._state_or_error
+    M._state_or_error = lambda: ({'query': None}, None)  # type: ignore[assignment]
+    try:
+        envelope = M._query_interrupt('game_act', {'ok': True, 'status': 'completed'}, {})
+    finally:
+        M._state_or_error = original  # type: ignore[assignment]
+    check('no query: no envelope', envelope is None, str(envelope))
+
+
+def test_answer_is_exempt_and_wiring_exists() -> None:
+    source = (ROOT / 'src' / 'auto_heros3' / 'mcp' / 'server.py').read_text(encoding='utf-8')
+    check('wiring: wrapper asks for an interrupt',
+          '_query_interrupt(tool, outcome, kwargs)' in source, 'missing call')
+    check('wiring: answer is exempt',
+          "if tool == 'answer':" in source, 'answer not exempt')
+    check('wiring: ledger records the interrupt', "'status': 'interrupted_query'" in source,
+          'no ledger line')
+
+
+def main() -> int:
+    test_chest_options_are_readable()
+    test_level_up_options_are_readable()
+    test_interrupt_envelope_carries_the_action()
+    test_no_query_means_no_interrupt()
+    test_answer_is_exempt_and_wiring_exists()
+    failures = 0
+    for name, ok, detail in RESULTS:
+        print(('PASS ' if ok else 'FAIL ') + name + (f'  ({detail})' if detail else ''))
+        if not ok:
+            failures += 1
+    print(f'{len(RESULTS) - failures}/{len(RESULTS)} checks passed')
+    return 1 if failures else 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
