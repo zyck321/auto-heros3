@@ -2142,8 +2142,7 @@ def game_resign(reason: str) -> dict:
     _atomic_write_json(_terminal_path(), terminal)
     _overlay('terminal', f'终局：投降 — {cleaned}')
     _overlay('event', '游戏终止：主动投降（劣势过大/垃圾时间）')
-    # Give the 1 Hz panel source a chance to show the terminal line in the last frames.
-    time.sleep(1.2)
+    # No artificial wait: the 1 Hz overlay panel is only useful while recording, and recording is(not used in this setup.
     recording = None
     try:
         if _RUNTIME.recorder.get('client') is not None or _RUNTIME.recorder.get('backend') == 'libobs':
@@ -2298,7 +2297,6 @@ def game_pause(reason: str) -> dict:
     _atomic_write_json(_pause_path(), pause)
     _overlay('pause', f'暂停：{cleaned}' + (f'（已存档 {slot}）' if save_ok else '（存档失败，会话保留）'))
     _overlay('event', '游戏暂停：等待用户决定继续/终止')
-    time.sleep(1.0)
     recording = _stop_active_recording()
     pause['recording_dir'] = (recording or {}).get('dir')
     pause['recording_ok'] = bool((recording or {}).get('ok'))
@@ -2358,7 +2356,6 @@ def game_blocked(reason: str, recoverable: bool = True,
     _overlay('terminal', f'阻塞·{"可恢复" if recoverable else "不可恢复"}：{cleaned}'
              + (f'（存档 {resume_slot}）' if resume_slot else ''))
     _overlay('event', f'游戏阻塞：{blocking}')
-    time.sleep(1.0)
     recording = _stop_active_recording()
     session = None
     try:
