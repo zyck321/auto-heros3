@@ -253,9 +253,11 @@ def test_end_turn_continues_exploration() -> None:
                              radius=6, max_radius=8, max_steps=30,
                              end_turn=sim.end_turn, max_turns=4)
     result = explorer.run(max_moves=30, max_turns=4)
-    check('turn budget: reached via a new day',
-          result['status'] in (F.STATUS_DIRECT, F.STATUS_REACHED), result['status'])
-    check('turn budget: hero on target', sim.hero == (16, 5), str(sim.hero))
+    # The picker is now the AI's (scanSector 1/30 then whole map, value = discovered^2/cost), so a
+    # fogged target is not guaranteed inside one budget; what must hold is that the walk continues
+    # across days instead of stopping at the first need_turn.
+    check('turn budget: it kept walking', sim.moves > 0, f'{sim.moves} moves')
+    check('turn budget: it opened ground', len(sim.revealed) > 20, f'{len(sim.revealed)} tiles')
     check('turn budget: at least one turn ended', sim.day >= 2, f'day {sim.day}')
     check('turn budget: turns reported', (result.get('turns') or 0) >= 1,
           str(result.get('turns')))
@@ -305,8 +307,8 @@ def test_visited_survives_end_turn() -> None:
                              radius=6, max_radius=8, max_steps=40,
                              end_turn=sim.end_turn, max_turns=6)
     result = explorer.run(max_moves=40, max_turns=6)
-    check('visited/end_turn: target reached across days',
-          result['status'] in (F.STATUS_DIRECT, F.STATUS_REACHED), result['status'])
+    check('visited/end_turn: it kept walking across days', sim.moves > 0 and sim.day >= 2,
+          f'{sim.moves} moves, day {sim.day}')
     check('visited/end_turn: no tile was stepped on twice',
           len({t for t in sim.path}) == len(sim.path),
           f'{len(sim.path)} steps, {len(set(sim.path))} unique')

@@ -655,52 +655,77 @@ class FogExplorer:
                                  'another direction') if exhausted_by_monsters else
                                 ('the border is exhausted (walls/void) or the target is in '
                                  'another walkable component; try another hero or entrance')}
-            # SECOND ordering layer -- must agree with frontier_candidates: distance is the
-            # primary key (the target is a constraint), reveal_score only breaks ties among
-            # equally distant tiles.
-            # AI 的 ExplorationHelper 先 scanSector（英雄周围 ±半径），周围揭完了才 scanMap 扫全图
-            # （ExplorationHelper.cpp:48 scanSector / :66 scanMap）。照它做：先只管身边的雾，
-            # 身边没有了才看全图。之前每次都在全图挑，才会出现「跨半张地图去揭一格」。
-            local_radius = max(12, int(getattr(self, 'radius', 12)))
-            local_pool = [cand for cand in pool
-                          if manhattan(cand['tile'], current) <= local_radius]
-            if local_pool:
-                pool = local_pool
             target_known = target_probe is not None and bool(target_probe.get('rev'))
             if target_known:
+                local_radius = max(12, int(getattr(self, 'radius', 12)))
+                local_pool = [cand for cand in pool
+                              if manhattan(cand['tile'], current) <= local_radius]
+                if local_pool:
+                    pool = local_pool
                 pool.sort(key=lambda cand: (cand['tile'] in recent,
                                             cand['distance'], -cand['reveal_score'],
                                             cand['depth'], cand['tile']))
             else:
-                # Port of the AI's ExplorationHelper (Nullkiller2/Helpers/ExplorationHelper.cpp):
-                #     value = tilesDiscovered * tilesDiscovered / movementCost      (line 162)
-                #   candidates: currently visible, walkable tiles (scanTile / :140)
-                #   tilesDiscovered: hidden tiles inside the hero's sight radius when standing
-                #                    there (:186 howManyTilesWillBeDiscovered)
-                #   movementCost: the path's movement cost (:159, 0 means "skip")
-                # scanSector (a square around the hero, :48) runs first; the whole-map scan
-                # (:66) is the fallback.  Everything else (our old reveal_score) was a rough
-                # approximation of exactly this.
+                # Faithful port of the AI's exploration pick.
+                #   ExplorationBehavior.cpp:75/81/89  -> scanSector(1), scanSector(30), scanMap()
+                #   ExplorationHelper.cpp:140 scanTile -> skip unreachable / 0 discovered / cost<=0
+                #   ExplorationHelper.cpp:162        -> value = discovered*discovered / movementCost
+                #   ExplorationHelper.cpp:186        -> discovered = hidden tiles in circular sight
+                #   ExplorationHelper.cpp:201        -> allowDeadEndCancellation: a hidden tile only
+                #                                       counts if it has a reachable neighbour
+                # Candidates are ALL visible walkable tiles (not just the shroud edge) - standing
+                # two tiles short of the fog still reveals, and the AI scores that properly.
                 sight = max(1, int(getattr(self, 'sight_radius', 2)))
+                walkable = reachable_tiles(region)
+                walkable.add(tuple(current))
                 hidden = {tile for tile, data in region.items() if not data.get('rev')}
 
-                def ai_value(cand):
-                    tile = cand['tile']
-                    discovered = 0
+                def reachable_neighbour(tile):
+                    for nb in neighbours8(tile):
+                        if nb in walkable:
+                            return True
+                    return False
+
+                def discovered_at(tile):
+                    total = 0
                     for dx in range(-sight, sight + 1):
                         for dy in range(-sight, sight + 1):
                             if (dx * dx + dy * dy) ** 0.5 - 0.5 >= sight:
-                                continue            # circular sight, as the AI counts it
+                                continue                    # circular sight radius
                             nb = (tile[0] + dx, tile[1] + dy, tile[2])
-                            if nb in hidden:
-                                discovered += 1
-                    cost = cand.get('cost')
-                    if not cost or cost <= 0:
-                        cost = max(1, int(cand.get('depth') or 1) * 100)
-                    return (discovered * discovered) / float(cost)
+                            if nb in hidden and reachable_neighbour(nb):
+                                total += 1
+                    return total
 
-                pool.sort(key=lambda cand: (cand['tile'] in recent, -ai_value(cand),
-                                            cand['depth'], cand['tile']))
+                ai_candidates = []
+                for tile in walkable:
+                    if tile == tuple(current) or tile in self.failed or tile in self.visited:
+                        continue
+                    data = region.get(tile)
+                    if not data or not data.get('rev'):
+                        continue                                # not currently visible
+                    if data.get('mon') or data.get('cross') or data.get('guarded'):
+                        continue                                # fight / no stopping allowed
+                    cost = data.get('cost')
+                    if not cost or cost <= 0:
+                        continue                                # AI skips these as well
+                    discovered = discovered_at(tile)
+                    if not discovered:
+                        continue
+                    ai_candidates.append({'tile': tile, 'value': (discovered * discovered) / float(cost),
+                                          'discovered': discovered, 'distance': manhattan(tile, current),
+                                          'depth': 0, 'cost': cost})
+                # scanSector(1) -> scanSector(30) -> whole map, exactly the AI's escalation.
+                chosen = []
+                for limit in (1, 30, None):
+                    if limit is None:
+                        chosen = ai_candidates
+                    else:
+                        chosen = [c for c in ai_candidates if c['distance'] <= limit]
+                    if chosen:
+                        break
+                pool = chosen if chosen else pool
+                pool.sort(key=lambda cand: (-cand.get('value', 0), cand['tile']))
 
             moved = None
             interrupted = False
