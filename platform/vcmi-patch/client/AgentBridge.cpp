@@ -931,6 +931,62 @@ const CArmedInstance * resolveArmed(std::istringstream & in, std::string & owner
 	return nullptr;
 }
 
+void doEnemyArmy(std::istringstream & in)
+{
+	// Read-only probe for the question "may the agent know an ENEMY hero's army?".
+	//   enemy_army <objectId>
+	// The rule we play by: only what the interface shows the player may be read.  So this command
+	// reports `visible` first and hides the army unless the hero is visible, and the answer still
+	// has to be checked against the hero window in the UI before any tool relies on it.
+	int objId = -1;
+	in >> objId;
+	auto cb = localCallback();
+	if (!cb)
+	{
+		appendResult("ERR no_game");
+		return;
+	}
+	const CGObjectInstance * obj = cb->getObjInstance(ObjectInstanceID(objId));
+	if (!obj)
+	{
+		appendResult("ERR no_such_object " + std::to_string(objId));
+		return;
+	}
+	const CGHeroInstance * hero = dynamic_cast<const CGHeroInstance *>(obj);
+	if (!hero)
+	{
+		appendResult("ERR not_a_hero " + std::to_string(objId));
+		return;
+	}
+	const bool visible = cb->isVisible(hero);
+	std::string out = "OK enemy_army id=" + std::to_string(objId)
+		+ " owner=" + std::to_string(hero->tempOwner.getNum())
+		+ " name=" + hero->getNameTranslated()
+		+ " visible=" + std::string(visible ? "1" : "0")
+		+ " level=" + std::to_string(hero->level)
+		+ " army_engine_readable=1";
+	if (!visible)
+	{
+		appendResult(out + " army=hidden_not_visible");
+		return;
+	}
+	out += " army=[";
+	bool first = true;
+	for (const auto & slotEntry : hero->Slots())
+	{
+		const CStackInstance & stack = *slotEntry.second;
+		if (!first)
+			out += ",";
+		first = false;
+		out += "{\"slot\":" + std::to_string(slotEntry.first.getNum())
+			+ ",\"creature\":" + std::to_string(stack.getCreatureID().getNum())
+			+ ",\"count\":" + std::to_string(stack.getCount()) + "}";
+	}
+	out += "]";
+	appendResult(out);
+}
+
+
 void doArmyInfo(std::istringstream & in)
 {
 	std::string ownerName;
@@ -1290,8 +1346,31 @@ std::string objectsJson(const std::shared_ptr<CCallback> & cb)
 		{
 			s += ",\"kind\":\"hero\"";
 			s += ownerJson(hero->tempOwner);
-			// D-007: level/army strength are not published blindly - only facts that the normal
-			// UI gives without opening a hero screen.  Strength projection is a later work item.
+			// A visible ENEMY hero's army is player-visible: right-clicking the hero opens
+			// CHeroWindow, and that window only gates whether troops may be taken
+			// (CHeroWindow.cpp:232 `removableTroops = owner == playerID`), not whether they are
+			// drawn.  The object list is already fog-filtered, so everything here is on screen.
+			// Our own heroes carry the same data in `heroes`; publishing it here as well keeps the
+			// object entry self-describing.
+			const auto myColor = cb->getPlayerID();
+			const bool mine = myColor && hero->tempOwner == *myColor;
+			if (!mine)
+			{
+				s += ",\"level\":" + std::to_string(hero->level);
+				s += ",\"army\":[";
+				bool firstStack = true;
+				for (const auto & slotEntry : hero->Slots())
+				{
+					const CStackInstance & stack = *slotEntry.second;
+					if (!firstStack)
+						s += ",";
+					firstStack = false;
+					s += "{\"slot\":" + std::to_string(slotEntry.first.getNum())
+						+ ",\"creature\":" + std::to_string(stack.getCreatureID().getNum())
+						+ ",\"count\":" + std::to_string(stack.getCount()) + "}";
+				}
+				s += "]";
+			}
 		}
 		else if (const auto * rewardable = dynamic_cast<const CRewardableObject *>(obj))
 		{
@@ -4186,7 +4265,7 @@ void executeCommandLine(const std::string & line)
 	// Diagnostics are read-only: they must never advance a queued UI transaction (the delayed
 	// recruitment BUY) or close an information window the caller may still be inspecting.
 	const bool readOnly = (op == "ui_tree" || op == "probe" || op == "reachable"
-		|| op == "ping" || op == "battle_actions" || op == "town_info" || op == "army_info");
+		|| op == "ping" || op == "battle_actions" || op == "town_info" || op == "army_info" || op == "enemy_army");
 	// Town actions below keep/drive the town screen; every other command must return to the
 	// adventure map first, otherwise the recording would stay in the town while the hero moves.
 	const bool keepsTownUi = (op == "recruit" || op == "build" || op == "transfer");
@@ -4236,6 +4315,7 @@ void executeCommandLine(const std::string & line)
 	else if (op == "ui_tree") doUiTree(in);
 	else if (op == "town_info") doTownInfo(in);
 	else if (op == "army_info") doArmyInfo(in);
+	else if (op == "enemy_army") doEnemyArmy(in);
 	else if (op == "click") doClick(in);
 	else if (op == "open_town") doOpenTown(in);
 	else if (op == "open_hero") doOpenHero(in);

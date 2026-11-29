@@ -5149,6 +5149,176 @@ def move_near(hero: int, x: int, y: int, z: int = 0, radius: int = 1) -> dict:
 
 
 @mcp.tool()
+@_serialized_mutation('play_turn')
+def play_turn(max_passes: int = 6, time_budget_s: float = 300.0,
+              end_turn_when_done: bool = True) -> dict:
+    """Play whole turns with ONE call: object-driven plans, re-planned like the AI does.
+
+    Why this exists: the engine's AI wins in ~14 days because Nullkiller::makeTurn
+    (Nullkiller.cpp:396-415) decomposes tasks in priority order - CaptureObjectsBehavior before
+    everything else, ExplorationBehavior only when the map is not "open" - and repeats that up to
+    maxPass = 10 times per turn (Settings.cpp:36) so no movement point is wasted.  An LLM cannot
+    make ten decisions per turn, so the loop lives HERE: the model calls play_turn once per turn
+    and reads a compact summary afterwards.
+
+    Each pass: for every hero with movement left, walk to the nearest visible worthwhile object
+    (enemy town, mine, artifact, resource, chest); if no object is known, fall back to one
+    AI-style exploration move.  When every hero is out of movement, end the turn.
+    """
+    passes_limit = max(1, min(int(max_passes or 6), 20))
+    budget = max(10.0, min(float(time_budget_s or 300.0), 900.0))
+    started = time.time()
+    visited_path = _dir() / 'play_turn_visited.json'
+    try:
+        claimed = set(tuple(t) for t in json.loads(visited_path.read_text(encoding='utf-8')))
+    except Exception:                                   # no file yet / unreadable
+        claimed = set()
+    summary = {'passes': 0, 'moves': 0, 'objects': [], 'explores': 0, 'turns': 0,
+               'stop': None}
+
+    def worth_visiting(obj):
+        kind = str(obj.get('kind') or '')
+        otype = str(obj.get('type') or '')
+        owner = obj.get('owner')
+        if kind == 'hero':
+            return False
+        if owner is not None and owner in (0,):
+            return False                                # ours
+        if otype in ('town', 'artifact', 'resource', 'mine', 'treasureChest',
+                     'creatureGenerator', 'shipyard', 'monolithTwoWay',
+                     'subterraneanGate', 'keymasterTent'):
+            return True
+        if kind == 'object' and otype not in ('hero',):
+            return owner not in (0,)                    # unknown object: worth a look
+        return False
+
+    def settle(hero_index, before, timeout=4.0):
+        """Wait until the hero actually moved (or the world changed), without sleeping blindly."""
+        end = time.time() + timeout
+        while time.time() < end:
+            fresh, _ = _state_or_error()
+            if fresh:
+                live = fresh.get('heroes') or []
+                if hero_index < len(live):
+                    tile = live[hero_index].get('tile') or [0, 0, 0]
+                    if (int(tile[0]), int(tile[1])) != (int(before[0]), int(before[1])):
+                        return fresh, tuple(int(v) for v in tile[:3])
+                if (fresh.get('battle') or {}).get('active') or fresh.get('query'):
+                    return fresh, None
+        fresh, _ = _state_or_error()
+        return fresh, None
+
+    def pick_target(state, hero_index):
+        heroes = state.get('heroes') or []
+        if hero_index >= len(heroes):
+            return None
+        here = heroes[hero_index].get('tile') or [0, 0, 0]
+        best = None
+        for obj in state.get('objects') or []:
+            if not worth_visiting(obj):
+                continue
+            tile = obj.get('tile') or obj.get('pos') or []
+            if len(tile) < 2:
+                continue
+            key = (int(tile[0]), int(tile[1]), int(tile[2]) if len(tile) > 2 else 0)
+            if key in claimed:
+                continue
+            dist = abs(key[0] - here[0]) + abs(key[1] - here[1])
+            if best is None or dist < best[0]:
+                best = (dist, key, obj.get('name') or obj.get('type'))
+        return best
+
+    while summary['passes'] < passes_limit and time.time() - started < budget:
+        state, state_error = _state_or_error()
+        if state is None:
+            summary['stop'] = 'no_state'
+            summary['error'] = state_error
+            break
+        if str(state.get('status') or '') != 'INGAME':
+            summary['stop'] = 'game_over'
+            break
+        battle = state.get('battle') or {}
+        if battle.get('active'):
+            summary['stop'] = 'battle'
+            break
+        query = state.get('query')
+        if isinstance(query, dict) and query.get('id') is not None:
+            summary['stop'] = 'query'
+            summary['query'] = query
+            break
+        heroes = state.get('heroes') or []
+        acted = False
+        for index in range(len(heroes)):
+            fresh, _ = _state_or_error()
+            if not fresh:
+                break
+            live = fresh.get('heroes') or []
+            if index >= len(live) or int(live[index].get('movement') or 0) <= 0:
+                continue
+            target = pick_target(fresh, index)
+            if target is None:
+                # nothing worth visiting is known: one AI-style exploration move
+                result = explore_toward(hero=index, x=(int(live[index]['tile'][0]) + 12) % 72,
+                                        y=(int(live[index]['tile'][1]) + 12) % 72,
+                                        z=0, max_steps=2, max_turns=0,
+                                        time_budget_s=25)
+                result = result if isinstance(result, dict) else json.loads(result)
+                summary['explores'] += 1
+                acted = acted or bool(result.get('moves'))
+                continue
+            dist, key, name = target
+            here = live[index].get('tile') or [0, 0, 0]
+            result = game_act('move_hero', {'hero': index, 'x': key[0], 'y': key[1], 'z': key[2]},
+                              thought='play_turn: 去拿最近的有价值物件（和 AI 的 CaptureObjects 同一思路）')
+            after_state, landed = settle(index, here)
+            summary['moves'] += 1
+            summary['objects'].append({'name': name, 'tile': list(key),
+                                       'status': result.get('status'),
+                                       'from': [int(here[0]), int(here[1])],
+                                       'to': list(landed[:2]) if landed else None})
+            acted = True
+            if landed is not None and (landed[0], landed[1]) == (key[0], key[1]):
+                claimed.add(key)                        # arrived: this object is done
+            elif landed is None:
+                claimed.add(key)                        # nothing moved: do not retry it forever
+            try:
+                visited_path.write_text(json.dumps(sorted(claimed)), encoding='utf-8')
+            except OSError:
+                pass
+        summary['passes'] += 1
+        after_state = _state_or_error()[0] or {}
+        everything_moved = all(int(h.get('movement') or 0) <= 0
+                               for h in (after_state.get('heroes') or []))
+        if everything_moved:
+            if not end_turn_when_done:
+                summary['stop'] = 'movement_spent'
+                break
+            d0 = (_state_or_error()[0] or {}).get('date') or {}
+            result = game_act('end_turn', {}, thought='play_turn: 全部英雄移动力用尽，结束回合')
+            if result.get('status') not in ('completed', 'submitted'):
+                summary['stop'] = 'end_turn_failed'
+                break
+            summary['turns'] += 1
+            end = time.time() + 20
+            while time.time() < end:
+                fresh = _state_or_error()[0] or {}
+                if fresh.get('date') != d0:
+                    break
+        elif not acted:
+            summary['stop'] = 'nothing_to_do'
+            break
+    try:
+        visited_path.write_text(json.dumps(sorted(claimed)), encoding='utf-8')
+    except OSError:
+        pass
+    summary['ok'] = summary['stop'] in (None, 'movement_spent', 'nothing_to_do')
+    summary['elapsed_s'] = round(time.time() - started, 1)
+    summary['hero_tiles'] = [(h.get('name'), h.get('tile')) for h in
+                             ((_state_or_error()[0] or {}).get('heroes') or [])]
+    return summary
+
+
+@mcp.tool()
 @_serialized_mutation('walk_to')
 def walk_to(hero: int, x: int, y: int, z: int = 0, max_turns: int = 6,
             time_budget_s: float = 180.0) -> dict:

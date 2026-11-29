@@ -421,6 +421,14 @@ def test_mcp_tool_source_guard() -> None:
     # The AI walks past monster groups freely; the player interface cache refuses it.  Our orders
     # therefore use our OWN PathfinderCache built with ignoreGuards = true, without touching the
     # global setting or the player's cache.
+    # Enemy hero army is player-visible (right-click opens CHeroWindow, which only gates taking
+    # troops - CHeroWindow.cpp:232), so objects carry it; our own heroes keep it in `heroes`.
+    check('bridge: enemy hero objects publish army',
+          '\\"army\\":[' in bridge_src and 'CHeroWindow.cpp:232' in bridge_src,
+          'enemy army not published')
+    check('bridge: own hero objects stay without a duplicate army',
+          'const bool mine = myColor && hero->tempOwner == *myColor;' in bridge_src,
+          'ownership check missing')
     check('bridge: agent uses its own path cache',
           'ignoresGuards = true' in bridge_src or 'options.ignoreGuards = true' in bridge_src,
           'own cache missing')
